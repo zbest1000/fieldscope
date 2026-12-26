@@ -47,6 +47,14 @@ export const manifest = {
       rack: { type: 'number', default: 0, min: 0, max: 7 },
       slot: { type: 'number', default: 1, min: 0, max: 31 },
     },
+    monitor: {
+      rack: { type: 'number', default: 0, min: 0, max: 7 },
+      slot: { type: 'number', default: 1, min: 0, max: 31 },
+    },
+    diagnose: {
+      rack: { type: 'number', default: 0, min: 0, max: 7 },
+      slot: { type: 'number', default: 1, min: 0, max: 31 },
+    },
   },
 };
 

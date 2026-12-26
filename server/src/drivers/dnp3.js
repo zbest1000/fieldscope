@@ -43,6 +43,14 @@ export const manifest = {
       source: { type: 'number', default: 1, min: 0, max: 65519 },
       destination: { type: 'number', default: 1024, min: 0, max: 65519 },
     },
+    monitor: {
+      source: { type: 'number', default: 1, min: 0, max: 65519 },
+      destination: { type: 'number', default: 1024, min: 0, max: 65519 },
+    },
+    diagnose: {
+      source: { type: 'number', default: 1, min: 0, max: 65519 },
+      destination: { type: 'number', default: 1024, min: 0, max: 65519 },
+    },
   },
 };
 

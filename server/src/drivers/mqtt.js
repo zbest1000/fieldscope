@@ -42,6 +42,18 @@ export const manifest = {
       username: { type: 'string' },
       password: { type: 'string' },
     },
+    identify: {
+      username: { type: 'string' },
+      password: { type: 'string' },
+    },
+    monitor: {
+      username: { type: 'string' },
+      password: { type: 'string' },
+    },
+    diagnose: {
+      username: { type: 'string' },
+      password: { type: 'string' },
+    },
   },
 };
 

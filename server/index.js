@@ -146,6 +146,24 @@ app.get('/api/audit', (_req, res) => res.json({ entries: store.listAudit() }));
 app.post('/api/sessions/:id/backup', wrap(async (req) =>
   captureConfig(orchestrator, store, req.params.id, { name: req.body?.name, reads: req.body?.reads || [] })));
 app.get('/api/backups', (_req, res) => res.json({ backups: store.listBackups() }));
+// Literal paths must stay above /api/backups/:id, which would swallow them.
+app.get('/api/backups/watches', (_req, res) => res.json({ watches: driftWatcher.list() }));
+// Drift diff: ?a=<baselineId>&b=<baselineId>, or capture-and-compare when b is a
+// live session (b=session:<sessionId>).
+app.get('/api/backups/diff', wrap(async (req) => {
+  const { a, b } = req.query;
+  const base = store.getBackup(a);
+  if (!base) throw new Error('unknown baseline (a)');
+  let curr;
+  if (typeof b === 'string' && b.startsWith('session:')) {
+    const cap = await captureConfig(orchestrator, store, b.slice('session:'.length), { name: `drift-check vs ${base.name}` });
+    curr = cap.backup;
+  } else {
+    curr = store.getBackup(b);
+  }
+  if (!curr) throw new Error('unknown comparison snapshot (b)');
+  return { baseline: { id: base.id, name: base.name }, current: { id: curr.id, name: curr.name }, ...diffSnapshots(base.snapshot, curr.snapshot) };
+}));
 app.get('/api/backups/:id', (req, res) => {
   const b = store.getBackup(req.params.id);
   if (!b) return res.status(404).json({ error: 'unknown backup' });
@@ -175,29 +193,12 @@ app.delete('/api/backups/:id', wrap(async (req) => {
   store.deleteBackup(req.params.id);
   return { deleted: req.params.id };
 }));
-// Drift diff: ?a=<baselineId>&b=<baselineId>, or capture-and-compare when b is a
-// live session (b=session:<sessionId>).
-app.get('/api/backups/diff', wrap(async (req) => {
-  const { a, b } = req.query;
-  const base = store.getBackup(a);
-  if (!base) throw new Error('unknown baseline (a)');
-  let curr;
-  if (typeof b === 'string' && b.startsWith('session:')) {
-    const cap = await captureConfig(orchestrator, store, b.slice('session:'.length), { name: `drift-check vs ${base.name}` });
-    curr = cap.backup;
-  } else {
-    curr = store.getBackup(b);
-  }
-  if (!curr) throw new Error('unknown comparison snapshot (b)');
-  return { baseline: { id: base.id, name: base.name }, current: { id: curr.id, name: curr.name }, ...diffSnapshots(base.snapshot, curr.snapshot) };
-}));
 // One-shot recheck: re-capture the baseline's device and report drift now.
 app.post('/api/backups/:id/recheck', wrap(async (req) =>
   recheckBaseline(orchestrator, store, req.params.id, { reads: req.body?.reads || [], keep: !!req.body?.keep })));
 // Drift watch: periodically recheck and emit a `drift` socket event on change.
 app.post('/api/backups/:id/watch', wrap(async (req) => driftWatcher.start(req.params.id, req.body?.interval_s ?? 300)));
 app.delete('/api/backups/:id/watch', wrap(async (req) => driftWatcher.stop(req.params.id)));
-app.get('/api/backups/watches', (_req, res) => res.json({ watches: driftWatcher.list() }));
 
 // ---- reports (§12 phase 8) -------------------------------------------------
 // A self-contained, print-friendly HTML commissioning report for one session:

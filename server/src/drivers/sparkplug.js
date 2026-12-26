@@ -45,6 +45,7 @@ export const manifest = {
       username: { type: 'string' },
       password: { type: 'string' },
     },
+    monitor: { username: { type: 'string' }, password: { type: 'string' } },
     diagnose: {
       window_ms: { type: 'number', default: 3000, min: 500, max: 15000 },
       username: { type: 'string' },

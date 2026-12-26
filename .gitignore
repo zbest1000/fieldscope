@@ -7,3 +7,4 @@ packaging/windows/dist-installer/
 *.db
 *.db-*
 .env
+dist-wiki/

@@ -44,9 +44,7 @@ export function Icon({ name, size = 16, className = '', strokeWidth = 1.75, fill
       className={className}
       aria-hidden="true"
     >
-      {d.split('M').filter(Boolean).map((seg, i) => (
-        <path key={i} d={`M${seg}`} />
-      ))}
+      <path d={d} />
     </svg>
   );
 }

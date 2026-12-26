@@ -319,15 +319,17 @@ function LogicalTopology({ topo, extra }) {
 }
 
 // Diagnose panel (§7, the differentiator): renders verdicts, not raw data.
-export function DiagnosePanel() {
+export function DiagnosePanel({ driver }) {
   const { runVerb, flash, session } = useStore();
+  const [params, setParams] = useState(() => defaultsFor(driver.params?.diagnose));
   const [verdicts, setVerdicts] = useState(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => { setParams(defaultsFor(driver.params?.diagnose)); setVerdicts(null); }, [driver.id]);
 
   async function run() {
     setBusy(true);
     try {
-      const a = await runVerb('diagnose', {});
+      const a = await runVerb('diagnose', params);
       setVerdicts(a.verdicts || []);
     } catch (e) {
       flash(e.message);
@@ -347,6 +349,7 @@ export function DiagnosePanel() {
           verdict — <span className="text-slate-300">what is wrong and why</span>, with next steps.
         </p>
       </div>
+      <ParamForm spec={driver.params?.diagnose} value={params} onChange={setParams} />
       <Btn variant="primary" onClick={run} disabled={!session} busy={busy} icon="shield">
         {busy ? 'Diagnosing…' : 'Run diagnosis'}
       </Btn>

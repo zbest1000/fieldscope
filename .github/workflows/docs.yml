@@ -1,0 +1,96 @@
+name: Docs
+
+# docs/wiki is the single source for the documentation. This builds it, checks
+# every link, and on main publishes it to the website and the GitHub wiki.
+#
+# One-time setup by a repository admin:
+#   Website: Settings > Pages > Source: GitHub Actions
+#   Wiki:    open the Wiki tab and save any first page (GitHub creates the wiki
+#            repository only then)
+# Until that is done, the publish steps skip with a notice.
+
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', 'site/**', 'README.md', '.github/workflows/docs.yml']
+  pull_request:
+    paths: ['docs/**', 'site/**', 'README.md', '.github/workflows/docs.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      pages: ${{ steps.pages.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and check links
+        working-directory: site
+        run: npm ci && npm run build
+      - id: pages
+        name: Check whether GitHub Pages is enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Website not published. Set Settings > Pages > Source to GitHub Actions."
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiki
+          path: site/dist-wiki
+
+  website:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.pages == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  wiki:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wiki
+          path: pages
+      - name: Publish to the wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git clone -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.wiki.git" wiki; then
+            echo "::notice::Wiki not published. Open the Wiki tab and save a first page, then re-run."
+            exit 0
+          fi
+          cp -r pages/. wiki/
+          cd wiki
+          git add -A
+          git diff --cached --quiet && exit 0
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm "Publish from ${GITHUB_SHA::7}"
+          git push -q

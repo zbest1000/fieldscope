@@ -9,9 +9,9 @@
 #   docker run -p 5100:5100 -v fieldscope-data:/data fieldscope
 #
 # Note the container-vs-instrument tradeoff: TCP/UDP drivers (Modbus, EtherNet/IP,
-# MQTT, SNMP, DNS, TLS, TCP probe) work fully. ICMP ping needs CAP_NET_RAW
-# (`--cap-add NET_RAW`) or falls back to the driver's TCP-based reachability
-# facts; L2/pcap tiers are out of container scope by design (§10).
+# MQTT, SNMP, DNS, TLS, TCP probe) work fully. The ICMP driver shells out to the
+# system `ping`, installed below; it relies on NET_RAW, which Docker grants by
+# default. L2/pcap tiers are out of container scope by design (§10).
 
 FROM node:22-bookworm AS server-deps
 WORKDIR /build
@@ -42,6 +42,9 @@ CMD ["node", "server/test/sim-lab.js"]
 
 # Default (last) stage: the workbench runtime — production deps only, unprivileged.
 FROM node:22-bookworm-slim AS runtime
+LABEL org.opencontainers.image.source="https://github.com/zbest1000/fieldscope" \
+      org.opencontainers.image.description="OT/IT diagnostics workbench" \
+      org.opencontainers.image.licenses="MIT"
 ENV NODE_ENV=production \
     PORT=5100 \
     FIELDSCOPE_DATA=/data
@@ -50,6 +53,9 @@ WORKDIR /app
 COPY --from=server-deps /build/node_modules server/node_modules
 COPY server/ server/
 COPY --from=client-build /build/dist client/dist
+
+RUN apt-get update && apt-get install -y --no-install-recommends iputils-ping \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd -r fieldscope && useradd -r -g fieldscope fieldscope \
     && mkdir -p /data && chown -R fieldscope:fieldscope /data

@@ -1,0 +1,12 @@
+{
+  "name": "fieldscope-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^6.0.0",
+    "marked": "^17.0.6"
+  }
+}

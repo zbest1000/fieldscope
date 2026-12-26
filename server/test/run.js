@@ -7,6 +7,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 
 import { DriverRegistry } from '../src/drivers/index.js';
 import { EvidenceStore } from '../src/evidence/store.js';
@@ -1466,6 +1467,61 @@ async function main() {
     assert.strictEqual(lines[0], 'artifact,verb,area,point,value,type');
     assert.ok(lines.some((l) => l.includes('holding:0') && l.includes(',1000,')));
     assert.strictEqual(lines.length, 4); // header + 3 registers
+  });
+
+  // ---- HTTP API: the real server process, so route wiring is covered too ----
+  console.log('http api');
+  await test('evidence routes the UI loads on open all resolve', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldscope-http-'));
+    const probe = net.createServer().listen(0, '127.0.0.1');
+    await new Promise((r) => probe.once('listening', r));
+    const { port } = probe.address();
+    await new Promise((r) => probe.close(r));
+    const entry = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'index.js');
+    const child = spawn(process.execPath, [entry], { env: { ...process.env, PORT: String(port), FIELDSCOPE_DATA: dir }, stdio: 'ignore' });
+    try {
+      const base = `http://127.0.0.1:${port}/api`;
+      for (let i = 0; ; i++) {
+        if (await fetch(`${base}/health`).then((r) => r.ok, () => false)) break;
+        if (i > 100) throw new Error('server did not start');
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      for (const route of ['sessions', 'audit', 'backups', 'backups/watches']) {
+        assert.strictEqual((await fetch(`${base}/${route}`)).status, 200, `GET /${route}`);
+      }
+      const post = (url, body) => fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+      const a = await post('/backups/import', { snapshot: { points: [{ key: 'x', point: 'x', value: 1 }] } });
+      const b = await post('/backups/import', { snapshot: { points: [{ key: 'x', point: 'x', value: 2 }] } });
+      const diff = await fetch(`${base}/backups/diff?a=${a.id}&b=${b.id}`).then((r) => r.json());
+      assert.strictEqual(diff.summary?.changed, 1);
+    } finally {
+      child.kill();
+    }
+  });
+  await test('diagnose exposes the addressing and credentials it needs', () => {
+    // The UI can only send what the manifest declares. Without these, a device
+    // on a non-default address gets a false fault verdict.
+    const { registry } = makeStack();
+    const need = {
+      s7comm: ['rack', 'slot'], dnp3: ['source', 'destination'], mqtt: ['username', 'password'],
+      snmp: ['community'], iec104: ['common_address'], opcua: ['endpoint_url'], sparkplug: ['username', 'password'],
+    };
+    for (const [id, keys] of Object.entries(need)) {
+      for (const verb of ['monitor', 'diagnose']) {
+        for (const k of keys) assert.ok(registry.manifest(id).params[verb]?.[k], `${id}.${verb} is missing "${k}"`);
+      }
+    }
+  });
+  await test('a missing ping binary is an error, not a host-unreachable verdict', async () => {
+    const { orchestrator } = makeStack();
+    const ses = orchestrator.openSession({ driverId: 'icmp', host: '127.0.0.1' });
+    const PATH = process.env.PATH;
+    process.env.PATH = '';
+    try {
+      await assert.rejects(orchestrator.diagnose(ses.id), /not installed/);
+    } finally {
+      process.env.PATH = PATH;
+    }
   });
 
   sim.server.close();
