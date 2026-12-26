@@ -21,6 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 25100;
 // Loopback unless told otherwise: there is no login, so reachable means usable.
 const HOST = process.env.HOST || '127.0.0.1';
+const { version: VERSION } = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
 const DATA_DIR = process.env.FIELDSCOPE_DATA || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -87,7 +88,7 @@ app.get('/api/health', (_req, res) =>
   res.json({
     ok: true,
     service: 'fieldscope',
-    version: '0.1.0',
+    version: VERSION,
     uptime_s: Math.round(process.uptime()),
     drivers: registry.list().length,
     rulepacks: rules.listPacks().length,

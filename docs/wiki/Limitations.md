@@ -1,6 +1,6 @@
 # Limitations
 
-Fieldscope 0.1.0 is a pre-release. This page lists what to know before you rely on it.
+Fieldscope is a pre-release. This page lists what to know before you rely on it.
 
 ## Tested on simulators only
 

@@ -1,6 +1,6 @@
 # Protocol reference
 
-Fieldscope 0.1.0 includes 20 drivers.
+Fieldscope includes 20 drivers.
 
 | Protocol | Port | Identify | Browse | Read | Write | Monitor | Diagnose |
 |---|---|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -87,7 +87,7 @@ Connects to Siemens S7 controllers, reads the order number and firmware, and rea
 On S7-1200 and S7-1500, reading data also requires PUT/GET access to be enabled and the data block to use standard (non-optimised) access.
 
 ### PROFINET DCP / LLDP
-Discovery, port topology, station naming and IP settings. **Simulator only in 0.1.0.** Real PROFINET discovery needs raw Ethernet access, which is not implemented.
+Discovery, port topology, station naming and IP settings. **Simulator only for now.** Real PROFINET discovery needs raw Ethernet access, which is not implemented.
 
 ## Utility and building
 
