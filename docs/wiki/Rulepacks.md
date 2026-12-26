@@ -1,6 +1,6 @@
 # Rulepacks
 
-Verdicts come from YAML files in `server/rulepacks`. You can edit them or add rules without changing code. Fieldscope 0.1.0 includes 111 rules in 21 files.
+Verdicts come from YAML files in `server/rulepacks`. You can edit them or add rules without changing code. Fieldscope includes 111 rules in 21 files.
 
 ## Example
 

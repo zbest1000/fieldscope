@@ -83,7 +83,8 @@ cd site && npm ci && npm run build     # writes site/dist
 
 ## Release
 
-1. Set the same version in the `package.json` files, the health response in `server/index.js`, and the documentation.
-2. Push a matching tag, such as `v0.1.0`, or run the **Release** workflow and enter the tag.
+In GitHub, open **Actions > Release** and press **Run workflow**. There is no version to type: each release adds one to the last, such as 0.1.0 to 0.1.1. Choose **minor** or **major** for a bigger step.
 
-The workflow refuses a tag that does not match the root `package.json`.
+The workflow writes the version into the app, the installer and the file names. The versions in the repository's `package.json` files stay as they are. Raise the one in the root file only to jump to a particular version.
+
+If a run fails partway, use **Re-run failed jobs** to finish the same release. Starting a new run on the same commit also reuses its version.

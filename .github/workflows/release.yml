@@ -1,8 +1,9 @@
 name: Release
 
-# Cut a release by pushing a tag:  git tag v0.1.0 && git push origin v0.1.0
-# (or run manually from the Actions tab and enter the tag). The tag must match
-# the version in package.json. Produces:
+# To release: Actions > Release > Run workflow. The version is set for you: the
+# first release uses package.json, and each one after that adds one to the last
+# release (0.1.0, 0.1.1, ...). Choose "minor" or "major" for a bigger step.
+# Pushing a tag such as v0.2.0 also works and uses that version. Produces:
 #   - fieldscope-<ver>.tar.gz                       install bundle (source)
 #   - fieldscope-<ver>-portable-<os>-<arch>.tar.gz  portable bundle per OS
 #   - Fieldscope-Setup-<ver>.exe                    Windows installer
@@ -14,9 +15,14 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Release tag (e.g. v0.1.0)'
-        required: true
+      bump:
+        description: 'Which part of the version to raise'
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+# One release at a time, so two runs cannot pick the same version.
+concurrency: release
 
 permissions:
   contents: write
@@ -38,22 +44,27 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags, to find the last release
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - id: tag
-        # A manual run has GITHUB_REF_NAME=<branch>, so the input has to win.
+      - id: version
+        name: Set the version
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          BUMP: ${{ inputs.bump }}
         run: |
-          WANT="v$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$WANT" ]; then
-            echo "::error::Tag '$TAG' does not match package.json ($WANT)"; exit 1
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION="$(node scripts/release-version.mjs next "$BUMP")"
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          VERSION="$(node scripts/release-version.mjs stamp "$VERSION")"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "::notice::Releasing v$VERSION"
       - run: cd client && npm ci
       - name: Build install + linux portable bundles
         run: npm run package
@@ -61,7 +72,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${{ steps.tag.outputs.tag }}"
+          TAG="${{ steps.version.outputs.tag }}"
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --title "Fieldscope $TAG" \
                  --target "$GITHUB_SHA" --prerelease \
@@ -80,6 +91,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Set the version
+        shell: bash
+        run: node scripts/release-version.mjs stamp "${{ needs.release.outputs.tag }}"
       - run: cd client && npm ci
         shell: bash
       - name: Build portable bundle for ${{ matrix.os }}
@@ -99,6 +113,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Set the version
+        shell: bash
+        run: node scripts/release-version.mjs stamp "${{ needs.release.outputs.tag }}"
       - name: Build client
         shell: bash
         run: cd client && npm ci && npm run build
@@ -134,6 +151,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Set the version
+        shell: bash
+        run: node scripts/release-version.mjs stamp "${{ needs.release.outputs.tag }}"
       - name: Log in to GHCR
         run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Build and push image

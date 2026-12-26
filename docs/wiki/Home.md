@@ -4,7 +4,7 @@ Fieldscope is a diagnostics workbench for industrial and IT networks. You point 
 
 ![Fieldscope diagnosing a Modbus gateway whose downstream device is offline](../images/diagnose.webp)
 
-> **Status: 0.1.0, pre-release.** Every driver is tested against a protocol simulator. None has been validated on field hardware yet. Read [Limitations](Limitations.md) before you use it on a live network.
+> **Status: pre-release.** Every driver is tested against a protocol simulator. None has been validated on field hardware yet. Read [Limitations](Limitations.md) before you use it on a live network.
 
 ## Start here
 

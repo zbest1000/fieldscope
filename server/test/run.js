@@ -1579,6 +1579,18 @@ async function main() {
       }
     }
   });
+  await test('release versions follow the last release', async () => {
+    const { nextVersion, stamp } = await import('../../scripts/release-version.mjs');
+    const next = (o) => nextVersion({ packageVersion: '0.1.0', ...o });
+    assert.strictEqual(next({}), '0.1.0');
+    assert.strictEqual(next({ tags: ['main', 'v0.1.0'] }), '0.1.1');
+    assert.strictEqual(next({ tags: ['v0.1.9', 'v0.1.10', 'v0.1.2'] }), '0.1.11');
+    assert.strictEqual(next({ tags: ['v0.1.3'], bump: 'minor' }), '0.2.0');
+    assert.strictEqual(next({ tags: ['v0.1.3'], bump: 'major' }), '1.0.0');
+    assert.strictEqual(next({ tags: ['v0.1.3'], packageVersion: '0.5.0' }), '0.5.0');
+    assert.strictEqual(next({ tags: ['v0.1.0', 'v0.1.1'], headTags: ['v0.1.1'] }), '0.1.1');
+    assert.throws(() => stamp('nonsense', os.tmpdir()), /not a version/);
+  });
   await test('a missing ping binary is an error, not a host-unreachable verdict', async () => {
     const { orchestrator } = makeStack();
     const ses = orchestrator.openSession({ driverId: 'icmp', host: '127.0.0.1' });
