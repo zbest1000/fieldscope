@@ -30,7 +30,7 @@ curl -s -X POST $API/sessions/$SESSION/close
 
 | Request | Purpose |
 |---|---|
-| `POST /sessions` | Open: `driverId`, `host`, `port`, `unitId`, `operator` |
+| `POST /sessions` | Open: `driverId`, `host`, `port`, `unitId`, `operator`, and `settings` for the driver's `connection` fields, such as `{ "slot": 2 }` |
 | `GET /sessions` | List sessions |
 | `POST /sessions/:id/verb/:verb` | Run `connect`, `identify`, `browse` or `read` with `{ "params": {} }` |
 | `POST /sessions/:id/diagnose` | Run a diagnosis |

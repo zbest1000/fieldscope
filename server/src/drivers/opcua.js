@@ -27,6 +27,7 @@ export const manifest = {
   describe:
     'OPC UA binary: Hello/Acknowledge handshake (endpoint liveness, buffer/chunk negotiation, decoded protocol errors) plus OpenSecureChannel + GetEndpoints endpoint/security-policy enumeration.',
   verbs: ['connect', 'identify', 'browse', 'monitor', 'diagnose'],
+  connection: ['endpoint_url'],
   params: {
     connect: { endpoint_url: { type: 'string' } },
     identify: { endpoint_url: { type: 'string' } },

@@ -23,11 +23,19 @@ export function normalizeSnapshot(artifacts) {
   const put = (group, ref, value, type) => {
     if (value === undefined) return;
     const key = `${group}/${ref}`;
-    byKey.set(key, { key, group, point: ref, value: normalizeValue(value), type: type || null });
+    byKey.set(key, { key, verb, group, point: ref, value: normalizeValue(value), type: type || null });
   };
 
+  const failed = [];
+  let verb;
   for (const art of artifacts) {
     if (!art) continue;
+    verb = art.verb;
+    const problem = readFailure(art);
+    if (problem) {
+      failed.push({ verb, error: problem });
+      continue;
+    }
     const result = art.result || {};
     if (art.verb === 'identify') {
       for (const [field, value] of Object.entries(result)) {
@@ -38,6 +46,7 @@ export function normalizeSnapshot(artifacts) {
     if (Array.isArray(tree)) {
       for (const area of tree) {
         const group = area.area || 'points';
+        if (area.error) failed.push({ verb, group, error: String(area.error) });
         for (const p of area.points || []) {
           put(group, p.ref ?? String(p.address ?? ''), p.value, p.type);
         }
@@ -46,7 +55,17 @@ export function normalizeSnapshot(artifacts) {
   }
 
   const points = [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  return { points, captured_verbs: artifacts.filter(Boolean).map((a) => a.verb) };
+  return { points, captured_verbs: artifacts.filter(Boolean).map((a) => a.verb), failed };
+}
+
+// Drivers report trouble in the artifact instead of throwing. Returns the reason
+// a verb read nothing at all, or null.
+function readFailure({ error, result }) {
+  const inner = result?.error?.error ?? result?.error;
+  if (error || inner) return String(inner || error);
+  const tree = result?.tree;
+  if (Array.isArray(tree) && tree.length && tree.every((a) => a.error)) return String(tree[0].error);
+  return null;
 }
 
 // Runtime-transient identity fields that are not configuration and would create
@@ -72,33 +91,63 @@ export async function captureConfig(orchestrator, store, sessionId, { name, read
   const has = (v) => driver.manifest.verbs.includes(v) && driver.verbs[v];
   const artifacts = [];
 
-  if (has('identify')) artifacts.push(safe(await tryVerb(orchestrator, sessionId, 'identify', {})));
-  if (has('browse')) artifacts.push(safe(await tryVerb(orchestrator, sessionId, 'browse', {})));
+  if (has('identify')) artifacts.push(await tryVerb(orchestrator, sessionId, 'identify', {}));
+  if (has('browse')) artifacts.push(await tryVerb(orchestrator, sessionId, 'browse', {}));
   if (has('read')) {
-    for (const r of reads) artifacts.push(safe(await tryVerb(orchestrator, sessionId, 'read', r)));
+    for (const r of reads) artifacts.push(await tryVerb(orchestrator, sessionId, 'read', r));
   }
 
-  const snapshot = normalizeSnapshot(artifacts.filter(Boolean));
+  const address = rt.port ? `${rt.host}:${rt.port}` : rt.host;
+  const snapshot = normalizeSnapshot(artifacts);
+  // An empty snapshot is not a baseline: compared later, it would call every
+  // point new, and an offline device would look like one that lost them all.
+  if (!snapshot.points.length) {
+    const why = snapshot.failed[0]?.error;
+    throw new Error(`nothing could be read from ${address}${why ? ` (${why})` : ''}`);
+  }
   const row = store.saveBackup({
     session_id: sessionId,
     driver_id: rt.driverId,
     name: name || `${rt.driverId} backup`,
-    address: rt.port ? `${rt.host}:${rt.port}` : rt.host,
+    address,
     snapshot,
+    connection: describeConnection(driver.manifest, rt),
   });
-  return { backup: row, artifacts: artifacts.filter(Boolean).map((a) => a.id) };
+  return { backup: row, artifacts: artifacts.map((a) => a.id).filter(Boolean) };
+}
+
+// What a later recheck needs to reach the same device. Logins are not stored,
+// because the evidence folder is not encrypted; `needs` says which are missing.
+function describeConnection({ connection }, rt) {
+  const settings = {};
+  const needs = [];
+  for (const [key, value] of Object.entries(rt.settings)) {
+    if (!connection[key].secret) settings[key] = value;
+    else if (value !== connection[key].default) needs.push(key);
+  }
+  return { unit_id: rt.unitId, settings, needs };
+}
+
+// Full settings for a baseline's device, taking logins from `known` or from an
+// open session to the same device.
+export function baselineSettings(orchestrator, base, known = {}) {
+  const { settings = {}, needs = [] } = base.connection || {};
+  const { host, port } = splitAddress(base.address);
+  const open = [...orchestrator.sessions.values()].filter((s) => s.driverId === base.driver_id && s.host === host && (s.port || undefined) === port);
+  const out = { ...settings };
+  for (const key of needs) {
+    out[key] = known[key] ?? open.find((s) => s.settings[key] != null)?.settings[key];
+    if (out[key] == null) throw new Error(`the ${key} is not stored; connect to ${base.address} with it, then try again`);
+  }
+  return out;
 }
 
 async function tryVerb(orchestrator, sessionId, verb, params) {
   try {
     return await orchestrator.runVerb(sessionId, verb, params);
-  } catch {
-    return null;
+  } catch (err) {
+    return { verb, error: err.message };
   }
-}
-
-function safe(a) {
-  return a || null;
 }
 
 // Diff two snapshots by point key. Returns per-point rows plus a summary and an
@@ -112,6 +161,11 @@ export function diffSnapshots(baseSnap, currSnap) {
   let added = 0;
   let removed = 0;
   let unchanged = 0;
+  let unread = 0;
+  // A point missing because the read failed was not removed: nobody knows.
+  // Baselines from 0.1.0 do not record the verb; only identify used "identity".
+  const verbOf = (p) => p.verb ?? (p.group === 'identity' ? 'identify' : 'browse');
+  const notRead = (snap, p) => (snap.failed || []).some((f) => f.verb === verbOf(p) && (f.group == null || f.group === p.group));
 
   const keys = [...new Set([...base.keys(), ...curr.keys()])].sort();
   for (const key of keys) {
@@ -121,6 +175,10 @@ export function diffSnapshots(baseSnap, currSnap) {
       const same = eq(b.value, c.value);
       rows.push({ key, group: b.group, point: b.point, type: b.type, status: same ? 'unchanged' : 'changed', before: b.value, after: c.value });
       if (same) unchanged += 1; else changed += 1;
+    } else if (notRead(b ? currSnap : baseSnap, b || c)) {
+      const p = b || c;
+      rows.push({ key, group: p.group, point: p.point, type: p.type, status: 'unread', before: b?.value ?? null, after: c?.value ?? null });
+      unread += 1;
     } else if (b) {
       rows.push({ key, group: b.group, point: b.point, type: b.type, status: 'removed', before: b.value, after: null });
       removed += 1;
@@ -132,11 +190,12 @@ export function diffSnapshots(baseSnap, currSnap) {
 
   const drifted = changed + added + removed;
   return {
-    summary: { total: rows.length, unchanged, changed, added, removed, drifted },
-    severity: drifted ? 'warn' : 'ok',
-    title: drifted
+    summary: { total: rows.length, unchanged, changed, added, removed, unread, drifted },
+    severity: drifted || unread ? 'warn' : 'ok',
+    title: (drifted
       ? `Config drift: ${drifted} point(s) differ from baseline (${changed} changed, ${added} new, ${removed} gone)`
-      : 'No config drift — every point matches the baseline',
+      : unread ? 'No config drift in the points that could be read' : 'No config drift — every point matches the baseline')
+      + (unread ? `; ${unread} point(s) could not be read` : ''),
     rows,
   };
 }
@@ -159,11 +218,11 @@ function splitAddress(address) {
 // and diff against the stored snapshot — the one-shot drift check a scheduler or
 // the "recheck" button calls. Does not persist the fresh capture by default;
 // pass keep=true to store it too.
-export async function recheckBaseline(orchestrator, store, baselineId, { reads = [], keep = false } = {}) {
+export async function recheckBaseline(orchestrator, store, baselineId, { reads = [], keep = false, known } = {}) {
   const base = store.getBackup(baselineId);
   if (!base) throw new Error('unknown baseline');
   const { host, port } = splitAddress(base.address);
-  const ses = orchestrator.openSession({ driverId: base.driver_id, host, port });
+  const ses = orchestrator.openSession({ driverId: base.driver_id, host, port, unitId: base.connection?.unit_id, settings: baselineSettings(orchestrator, base, known) });
   try {
     const cap = await captureConfig(orchestrator, store, ses.id, { name: `recheck ${base.name}`, reads });
     const diff = diffSnapshots(base.snapshot, cap.backup.snapshot);
@@ -193,24 +252,29 @@ export class DriftWatcher {
 
   async tick(baselineId) {
     try {
-      const result = await recheckBaseline(this.orchestrator, this.store, baselineId);
+      const result = await recheckBaseline(this.orchestrator, this.store, baselineId, { known: this.watches.get(baselineId)?.known });
       const w = this.watches.get(baselineId);
-      if (w) w.last = { at: result.checked_at, severity: result.severity, drifted: result.summary.drifted };
+      if (w) w.last = { at: result.checked_at, severity: result.severity, title: result.title, drifted: result.summary.drifted };
       this.emit('drift', { baselineId, ...result });
       return result;
     } catch (err) {
+      const w = this.watches.get(baselineId);
+      if (w) w.last = { at: Date.now(), severity: 'error', title: `Check failed: ${err.message}`, error: err.message };
       this.emit('drift', { baselineId, error: err.message });
       return null;
     }
   }
 
   start(baselineId, intervalS = 300) {
-    if (!this.store.getBackup(baselineId)) throw new Error('unknown baseline');
+    const base = this.store.getBackup(baselineId);
+    if (!base) throw new Error('unknown baseline');
+    // Held in memory so the watch outlives the session that supplied the login.
+    const known = baselineSettings(this.orchestrator, base);
     this.stop(baselineId);
     const intervalMs = Math.max(10, Number(intervalS) || 300) * 1000;
     const timer = setInterval(() => this.tick(baselineId), intervalMs);
     if (timer.unref) timer.unref();
-    this.watches.set(baselineId, { timer, intervalMs, last: null });
+    this.watches.set(baselineId, { timer, intervalMs, known, last: null });
     this.tick(baselineId); // fire an immediate first check
     return { baselineId, interval_s: intervalMs / 1000, watching: true };
   }

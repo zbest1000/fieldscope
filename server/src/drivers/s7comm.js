@@ -27,6 +27,7 @@ export const manifest = {
   describe:
     'COTP rack/slot connection check, S7 PDU-size negotiation, SZL identity (order number + firmware), and ReadVar of a DB / memory area.',
   verbs: ['connect', 'identify', 'read', 'monitor', 'diagnose'],
+  connection: ['rack', 'slot'],
   params: {
     connect: {
       rack: { type: 'number', default: 0, min: 0, max: 7 },

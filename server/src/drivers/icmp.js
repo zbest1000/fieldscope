@@ -7,6 +7,8 @@
 // something real to show.
 
 import { execFile } from 'node:child_process';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import os from 'node:os';
 import { makeArtifact } from '../contract/contract.js';
 
@@ -28,11 +30,29 @@ export const manifest = {
   },
 };
 
-function ping(host, count) {
-  const isWin = os.platform() === 'win32';
-  const args = isWin ? ['-n', String(count), host] : ['-c', String(count), '-w', '5', host];
+// Overall deadline: one second per probe plus a few for the last reply. Linux
+// spells it -w; on macOS and BSD it is -t, which on Linux would set the TTL.
+export function pingArgs(platform, host, count) {
+  const deadline = String(count + 4);
+  if (platform === 'win32') return ['-n', String(count), '-w', '1000', host];
+  if (platform === 'linux') return ['-c', String(count), '-w', deadline, host];
+  return ['-c', String(count), '-t', deadline, host];
+}
+
+async function ping(host, count) {
+  // A name that does not resolve is not a device that does not answer. This also
+  // keeps a "host" such as "-f" from reaching ping as an option.
+  if (!net.isIP(host)) {
+    try {
+      await dns.lookup(host);
+    } catch {
+      throw new Error(`no address found for "${host}"; check the name or use the IP address`);
+    }
+  }
+  // LC_ALL: some ping versions translate their output.
+  const options = { timeout: (count * 2 + 6) * 1000, env: { ...process.env, LC_ALL: 'C' } };
   return new Promise((resolve, reject) => {
-    execFile('ping', args, { timeout: 15000 }, (err, stdout, stderr) => {
+    execFile('ping', pingArgs(os.platform(), host, count), options, (err, stdout, stderr) => {
       // A missing binary says nothing about the target. Fail loudly instead of
       // letting it read as "host unreachable".
       if (err && err.code === 'ENOENT') {
@@ -44,12 +64,32 @@ function ping(host, count) {
   });
 }
 
-function parse(stdout) {
+// Windows translates ping's words, so read only what every language shares:
+//   Antwort von 10.0.0.5: Bytes=32 Zeit=12ms TTL=64     (IPv4: ends in TTL=)
+//   Reply from fe80::1: time<1ms                        (IPv6: one = or <)
+// "Destination host unreachable" lines have neither, although Windows counts
+// them as received. Its summary does not say "transmitted", so use the count.
+export function parseWindows(stdout, count) {
+  const times = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = /[=<]\s*(\d+)\s*ms\s+TTL=/i.exec(line) || /^[^=<]*[=<]\s*(\d+)\s*ms\s*$/i.exec(line);
+    if (m) times.push(Number(m[1]));
+  }
+  return summarize(times, count, Math.min(times.length, count));
+}
+
+export function parseUnix(stdout) {
   const times = [...stdout.matchAll(/time[=<]\s*([\d.]+)\s*ms/gi)].map((m) => Number(m[1]));
   const txMatch = stdout.match(/(\d+)\s+packets transmitted/i);
   const rxMatch = stdout.match(/(\d+)\s+(?:packets )?received/i);
   const transmitted = txMatch ? Number(txMatch[1]) : times.length;
   const received = rxMatch ? Number(rxMatch[1]) : times.length;
+  return summarize(times, transmitted, received);
+}
+
+const parse = (stdout, count) => (os.platform() === 'win32' ? parseWindows(stdout, count) : parseUnix(stdout));
+
+function summarize(times, transmitted, received) {
   const loss = transmitted ? (transmitted - received) / transmitted : 1;
   const stats =
     times.length > 0
@@ -84,7 +124,7 @@ export const verbs = {
   async identify(ctx) {
     const count = ctx.params?.count ?? 4;
     const { stdout, stderr } = await ping(ctx.host, count);
-    const p = parse(stdout);
+    const p = parse(stdout, count);
     return {
       artifact: makeArtifact({
         verb: 'identify',
@@ -103,8 +143,9 @@ export const verbs = {
   },
 
   async diagnose(ctx) {
-    const { stdout } = await ping(ctx.host, ctx.params?.count ?? 4);
-    const p = parse(stdout);
+    const count = ctx.params?.count ?? 4;
+    const { stdout } = await ping(ctx.host, count);
+    const p = parse(stdout, count);
     return { facts: facts(p), rulepack: 'icmp', raw: stdout };
   },
 
@@ -112,7 +153,7 @@ export const verbs = {
   // rolls the sparkline/stats.
   async monitorSample(ctx) {
     const { stdout } = await ping(ctx.host, 1);
-    const p = parse(stdout);
+    const p = parse(stdout, 1);
     const rtt = p.times[0] ?? null;
     return { value: rtt, ok: p.received > 0, raw: stdout };
   },

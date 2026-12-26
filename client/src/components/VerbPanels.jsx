@@ -12,12 +12,25 @@ function defaultsFor(spec) {
   return out;
 }
 
+// A verb's own params: connection settings live in the target bar instead.
+function verbSpec(driver, verb) {
+  return Object.fromEntries(Object.entries(driver.params?.[verb] || {}).filter(([k]) => !driver.connection?.[k]));
+}
+
 // Renders manifest-declared params (§4) as a small form. Every workspace uses
 // this one runner, so a new driver's verbs get a UI for free.
 function ParamForm({ spec, value, onChange }) {
   if (!spec || Object.keys(spec).length === 0) return null;
   return (
     <div className="flex flex-wrap gap-3 mb-4">
+      <ParamFields spec={spec} value={value} onChange={onChange} />
+    </div>
+  );
+}
+
+export function ParamFields({ spec, value, onChange, onKeyDown }) {
+  return (
+    <>
       {Object.entries(spec).map(([name, def]) => (
         <Field key={name} label={name.replace(/_/g, ' ')}>
           {def.type === 'enum' ? (
@@ -28,24 +41,26 @@ function ParamForm({ spec, value, onChange }) {
             </Select>
           ) : (
             <Input
-              type={def.type === 'number' ? 'number' : 'text'}
+              type={name === 'password' ? 'password' : def.type === 'number' ? 'number' : 'text'}
+              autoComplete="off"
+              onKeyDown={onKeyDown}
               value={value[name] ?? def.default ?? ''}
               min={def.min}
               max={def.max}
               onChange={(e) => onChange({ ...value, [name]: def.type === 'number' ? Number(e.target.value) : e.target.value })}
-              className="w-32"
+              className={def.type === 'number' ? 'w-24' : 'w-36'}
             />
           )}
         </Field>
       ))}
-    </div>
+    </>
   );
 }
 
 // Generic verb panel: connect / identify / browse / read.
 export function GenericVerb({ driver, verb }) {
   const { session, runVerb, flash } = useStore();
-  const spec = driver.params?.[verb];
+  const spec = verbSpec(driver, verb);
   const [params, setParams] = useState(() => defaultsFor(spec));
   const [artifact, setArtifact] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -321,10 +336,10 @@ function LogicalTopology({ topo, extra }) {
 // Diagnose panel (§7, the differentiator): renders verdicts, not raw data.
 export function DiagnosePanel({ driver }) {
   const { runVerb, flash, session } = useStore();
-  const [params, setParams] = useState(() => defaultsFor(driver.params?.diagnose));
+  const [params, setParams] = useState(() => defaultsFor(verbSpec(driver, 'diagnose')));
   const [verdicts, setVerdicts] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setParams(defaultsFor(driver.params?.diagnose)); setVerdicts(null); }, [driver.id]);
+  useEffect(() => { setParams(defaultsFor(verbSpec(driver, 'diagnose'))); setVerdicts(null); }, [driver.id]);
 
   async function run() {
     setBusy(true);
@@ -349,7 +364,7 @@ export function DiagnosePanel({ driver }) {
           verdict — <span className="text-slate-300">what is wrong and why</span>, with next steps.
         </p>
       </div>
-      <ParamForm spec={driver.params?.diagnose} value={params} onChange={setParams} />
+      <ParamForm spec={verbSpec(driver, 'diagnose')} value={params} onChange={setParams} />
       <Btn variant="primary" onClick={run} disabled={!session} busy={busy} icon="shield">
         {busy ? 'Diagnosing…' : 'Run diagnosis'}
       </Btn>
@@ -369,10 +384,10 @@ export function DiagnosePanel({ driver }) {
 // Monitor panel (§7): jitter / min/avg/max RTT / loss + a rolling sparkline.
 export function MonitorPanel({ driver }) {
   const { session, monitor, flash } = useStore();
-  const [params, setParams] = useState(() => defaultsFor(driver.params?.monitor));
+  const [params, setParams] = useState(() => defaultsFor(verbSpec(driver, 'monitor')));
   const [monitorId, setMonitorId] = useState(null);
   const [summary, setSummary] = useState(null);
-  useEffect(() => setParams(defaultsFor(driver.params?.monitor)), [driver.id]);
+  useEffect(() => setParams(defaultsFor(verbSpec(driver, 'monitor'))), [driver.id]);
 
   async function start() {
     try {
@@ -395,7 +410,7 @@ export function MonitorPanel({ driver }) {
   const stats = monitor?.stats;
   return (
     <div className="max-w-4xl animate-fade-in">
-      <ParamForm spec={driver.params?.monitor} value={params} onChange={setParams} />
+      <ParamForm spec={verbSpec(driver, 'monitor')} value={params} onChange={setParams} />
       <div className="flex items-center gap-2">
         {monitorId ? (
           <Btn variant="hazard" onClick={stop} icon="stop">Stop monitor</Btn>
@@ -504,10 +519,10 @@ function Sparkline({ series }) {
 // Write panel (§4.1): the double-gate flow, shown as a two-step gate.
 export function WritePanel({ driver }) {
   const { session, armed, flash } = useStore();
-  const [params, setParams] = useState(() => defaultsFor(driver.params?.write));
+  const [params, setParams] = useState(() => defaultsFor(verbSpec(driver, 'write')));
   const [prep, setPrep] = useState(null);
   const [result, setResult] = useState(null);
-  useEffect(() => setParams(defaultsFor(driver.params?.write)), [driver.id]);
+  useEffect(() => setParams(defaultsFor(verbSpec(driver, 'write'))), [driver.id]);
 
   async function prepare() {
     setResult(null);
@@ -545,7 +560,7 @@ export function WritePanel({ driver }) {
         current → proposed (Gate 2). Every write is audited — non-disableable.</span>
       </div>
 
-      <ParamForm spec={driver.params?.write} value={params} onChange={setParams} />
+      <ParamForm spec={verbSpec(driver, 'write')} value={params} onChange={setParams} />
       <Btn onClick={prepare} disabled={!session} icon="file">Dry-run / preview</Btn>
 
       {prep && (

@@ -32,9 +32,9 @@ node server/test/sim-lab.js                # host name: 127.0.0.1
 | DHCP | 6767/udp | Offers `10.10.0.50` |
 | PROFINET DCP | 34964/udp | Two devices |
 
-Two drivers take the simulator's address from fields in the tab, not from the target bar:
+Two drivers take the simulator's address from their own fields in the target bar, not from the host:
 
-- **DHCP:** set `server` to the simulator host and `server port` to `6767`.
-- **PROFINET DCP:** set `responder` to the simulator host and `responder port` to `34964`.
+- **DHCP:** set `server` to the simulator's IP address and `server port` to `6767`.
+- **PROFINET DCP:** set `responder` to the simulator's IP address and `responder port` to `34964`.
 
 For DNS, enter the simulator's IP address (not a host name) and port `5354` in the target bar, then use **Read** with a name such as `plc.plant.local`.

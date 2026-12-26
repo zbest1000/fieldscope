@@ -31,25 +31,26 @@ export const manifest = {
   describe:
     'Birth/death lifecycle tracking, per-node sequence-gap detection, and metric-alias resolution over MQTT.',
   verbs: ['connect', 'browse', 'read', 'monitor', 'diagnose'],
+  connection: ['username', 'password'],
   params: {
-    connect: { username: { type: 'string' }, password: { type: 'string' } },
+    connect: { username: { type: 'string' }, password: { type: 'string', secret: true } },
     browse: {
       group: { type: 'string', default: '#' },
       window_ms: { type: 'number', default: 3000, min: 500, max: 15000 },
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
     read: {
       group: { type: 'string', default: '#' },
       window_ms: { type: 'number', default: 3000, min: 500, max: 15000 },
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
-    monitor: { username: { type: 'string' }, password: { type: 'string' } },
+    monitor: { username: { type: 'string' }, password: { type: 'string', secret: true } },
     diagnose: {
       window_ms: { type: 'number', default: 3000, min: 500, max: 15000 },
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
   },
 };

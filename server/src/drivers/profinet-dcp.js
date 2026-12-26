@@ -31,6 +31,7 @@ export const manifest = {
   lib: '🟡 raw Ethernet (DCP 0x8892 / LLDP 0x88cc)',
   describe: 'DCP Identify-All discovery, an LLDP physical port topology, and DCP Set to commission station name / IP / subnet / gateway (ARM-gated). Needs a raw/mirror Ethernet adapter on real networks.',
   verbs: ['identify', 'browse', 'write', 'diagnose'],
+  connection: ['responder', 'responder_port'],
   params: {
     identify: {
       responder: { type: 'string', default: '127.0.0.1' },

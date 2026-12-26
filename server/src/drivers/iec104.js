@@ -30,6 +30,7 @@ export const manifest = {
   describe:
     'STARTDT activation + General Interrogation with COT verdicts (link not activated, wrong common address, GI rejected, points returned); single-command control with select-before-operate (ARM-gated).',
   verbs: ['connect', 'identify', 'browse', 'read', 'write', 'monitor', 'diagnose'],
+  connection: ['common_address'],
   params: {
     connect: { common_address: { type: 'number', default: 1, min: 0, max: 65535 }, timeout: { type: 'number', default: 3000, min: 500, max: 10000 } },
     identify: { common_address: { type: 'number', default: 1, min: 0, max: 65535 }, timeout: { type: 'number', default: 3000, min: 500, max: 10000 } },
