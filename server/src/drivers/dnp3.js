@@ -26,6 +26,7 @@ export const manifest = {
   describe:
     'Link-status addressing check and Class 0 integrity read with IIN-flag verdicts (restart, time-sync, config-corrupt, events).',
   verbs: ['connect', 'identify', 'browse', 'read', 'monitor', 'diagnose'],
+  connection: ['source', 'destination'],
   params: {
     connect: {
       source: { type: 'number', default: 1, min: 0, max: 65519 },

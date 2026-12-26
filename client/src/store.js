@@ -15,6 +15,7 @@ export const useStore = create((set, get) => ({
   artifacts: [],
   monitor: null, // { monitorId, stats, series }
   toast: null,
+  lastDrift: null, // latest result from a baseline watch
   socket: null,
 
   async init() {
@@ -36,6 +37,12 @@ export const useStore = create((set, get) => ({
     socket.on('monitor', (m) => {
       if (get().session?.id === m.sessionId) set({ monitor: m });
     });
+    // Background baseline watches: speak up only when something needs attention.
+    socket.on('drift', (d) => {
+      set({ lastDrift: d });
+      if (d.error) get().flash(`Baseline check failed: ${d.error}`);
+      else if (d.severity !== 'ok') get().flash(`${d.baseline?.name}: ${d.title}`);
+    });
     set({ socket });
   },
 
@@ -54,7 +61,7 @@ export const useStore = create((set, get) => ({
     return get().drivers.find((d) => d.id === get().activeDriverId) || null;
   },
 
-  async openSession({ host, port, unitId }) {
+  async openSession({ host, port, unitId, settings, form }) {
     const driver = get().activeDriver();
     if (!driver) return;
     // close any prior session cleanly
@@ -70,8 +77,9 @@ export const useStore = create((set, get) => ({
       host,
       port: port ? Number(port) : driver.default_port || undefined,
       unitId: unitId ? Number(unitId) : undefined,
+      settings,
     });
-    set({ session, artifacts: [], armed: false, armExpiresAt: null, monitor: null });
+    set({ session: { ...session, form }, artifacts: [], armed: false, armExpiresAt: null, monitor: null });
     get().flash(`Session open on ${driver.display_name}`);
   },
 

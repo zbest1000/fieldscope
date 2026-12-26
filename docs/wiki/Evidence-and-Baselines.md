@@ -26,13 +26,14 @@ A baseline is a snapshot of what a device reports: its identity and the points B
 
 Fieldscope reads the device again and lists what was added, removed or changed. You can also tick two baselines and press **Compare drift**, export a baseline as JSON, or import one from another machine.
 
-**Watch** repeats the check every five minutes while Fieldscope is running. Watches stop when it restarts.
+**Watch** repeats the check every five minutes while Fieldscope is running. You see a message when something changed or the check failed, and the latest result appears in the list. Watches stop when it restarts.
 
 Keep in mind:
 
 - A baseline is **not a device backup**. It cannot be restored to the device and does not include the program.
 - Live process values count as changes. Baselines are most useful for identity, settings and endpoint lists.
-- Baselines are captured with each protocol's default settings. A device that needs a particular rack and slot, link address, common address or login may give an empty or partial baseline. Recheck also assumes Modbus unit ID 1.
+- If the device cannot be read, Fieldscope says so instead of reporting a change. When only part of it can be read, those points are marked **unread**.
+- A baseline remembers settings such as unit ID, rack and slot, or link address. It does **not** store passwords or community strings. To recheck a device that needs one, connect to it first with the same settings.
 
 ## Audit log
 

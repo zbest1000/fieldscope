@@ -192,7 +192,7 @@ app.get('/api/backups/:id', (req, res) => {
 app.get('/api/backups/:id/export', (req, res) => {
   const b = store.getBackup(req.params.id);
   if (!b) return res.status(404).json({ error: 'unknown backup' });
-  const doc = { fieldscope_backup: 1, name: b.name, driver_id: b.driver_id, address: b.address, created_at: b.created_at, point_count: b.point_count, snapshot: b.snapshot };
+  const doc = { fieldscope_backup: 1, name: b.name, driver_id: b.driver_id, address: b.address, created_at: b.created_at, point_count: b.point_count, connection: b.connection, snapshot: b.snapshot };
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="fieldscope-baseline-${slug(b.name)}.json"`);
   res.send(JSON.stringify(doc, null, 2));
@@ -206,6 +206,7 @@ app.post('/api/backups/import', wrap(async (req) => {
     name: doc.name ? `${doc.name} (imported)` : 'imported baseline',
     address: doc.address || '',
     snapshot: doc.snapshot,
+    connection: doc.connection,
   });
 }));
 app.delete('/api/backups/:id', wrap(async (req) => {

@@ -92,6 +92,10 @@ export class EvidenceStore {
       CREATE INDEX IF NOT EXISTS idx_verdict_artifact ON verdict(artifact_id);
       CREATE INDEX IF NOT EXISTS idx_backup_created ON backup(created_at);
     `);
+    // Added after 0.1.0: databases created by it lack the column.
+    if (!this.db.pragma('table_info(backup)').some((c) => c.name === 'connection')) {
+      this.db.exec('ALTER TABLE backup ADD COLUMN connection TEXT');
+    }
   }
 
   // ---- targets -------------------------------------------------------------
@@ -279,8 +283,8 @@ export class EvidenceStore {
     const id = b.id || uid('bak');
     this.db
       .prepare(
-        `INSERT INTO backup (id,session_id,driver_id,name,address,created_at,point_count,snapshot)
-         VALUES (@id,@session_id,@driver_id,@name,@address,@created_at,@point_count,@snapshot)`,
+        `INSERT INTO backup (id,session_id,driver_id,name,address,created_at,point_count,snapshot,connection)
+         VALUES (@id,@session_id,@driver_id,@name,@address,@created_at,@point_count,@snapshot,@connection)`,
       )
       .run({
         id,
@@ -291,6 +295,7 @@ export class EvidenceStore {
         created_at: now(),
         point_count: b.snapshot?.points?.length || 0,
         snapshot: JSON.stringify(b.snapshot || {}),
+        connection: b.connection ? JSON.stringify(b.connection) : null,
       });
     return this.getBackup(id);
   }
@@ -298,7 +303,7 @@ export class EvidenceStore {
   getBackup(id) {
     const row = this.db.prepare('SELECT * FROM backup WHERE id=?').get(id);
     if (!row) return null;
-    return { ...row, snapshot: safeParse(row.snapshot, {}) };
+    return { ...row, snapshot: safeParse(row.snapshot, {}), connection: safeParse(row.connection, null) };
   }
 
   listBackups(limit = 200) {

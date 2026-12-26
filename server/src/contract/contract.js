@@ -53,8 +53,21 @@ export function normalizeManifest(m) {
     verbs,
     // Optional per-verb parameter hints the UI renders as form fields.
     params: m.params || {},
+    // How to address or log in to the device (rack/slot, link address, user).
+    // Entered once with the host and applied to every verb of the session.
+    connection: connectionSpec(m),
     describe: m.describe || null, // free-text diagnostic focus (catalog)
   };
+}
+
+function connectionSpec(m) {
+  const spec = {};
+  for (const key of m.connection || []) {
+    const def = Object.values(m.params || {}).map((p) => p[key]).find(Boolean);
+    if (!def) throw new Error(`driver ${m.id}: connection setting "${key}" is not a declared param`);
+    spec[key] = def;
+  }
+  return spec;
 }
 
 // Every verb returns an Artifact (§4). This factory guarantees the uniform

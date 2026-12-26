@@ -26,6 +26,7 @@ export const manifest = {
   lib: '🟢 raw options',
   describe: 'DHCP DISCOVER + OFFER option decode (subnet/router/DNS/lease); rogue / multi-server detection; address assignment for a MAC in DHCP (DORA) or classic BOOTP mode as an ARM-gated write.',
   verbs: ['identify', 'diagnose', 'write'],
+  connection: ['server', 'server_port', 'client_port'],
   params: {
     identify: {
       server: { type: 'string', default: '255.255.255.255' },

@@ -28,9 +28,9 @@ Only the tabs a protocol supports are shown.
 | Diagnose | Runs the checks and gives a verdict |
 | Raw | Shows the bytes or transcript behind the last result, where the driver records them |
 
-If you only run one, run **Diagnose**. Check its settings first: a wrong rack, slot, link address or community string looks the same as a faulty device.
+If you only run one, run **Diagnose**. Check the target settings first: a wrong rack, slot, link address or community string looks the same as a faulty device.
 
-Each tab keeps its own settings, so enter them again when you switch tabs.
+Settings that belong to the device, such as rack and slot, link address or login, are in the target bar beside the host. They apply to every tab. If you change one, press **Reconnect** to use it.
 
 ## Verdicts
 

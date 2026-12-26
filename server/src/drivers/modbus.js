@@ -26,7 +26,6 @@ export const manifest = {
     'Exception-code verdicts, gateway-vs-slave isolation. Register/coil read; ARM-gated single writes.',
   verbs: ['connect', 'identify', 'browse', 'read', 'write', 'monitor', 'diagnose'],
   params: {
-    connect: { unit_id: { type: 'number', default: 1, min: 0, max: 247 } },
     browse: {
       // Interpret the first block of each register area with a chosen width /
       // byte order (bit areas ignore it).

@@ -1433,6 +1433,85 @@ async function main() {
       assert.strictEqual(result.severity, 'ok');
       assert.ok(events.some((x) => x.e === 'drift' && x.p.baselineId === base.id));
     });
+    await test('an unreachable device is an error, not a baseline and not drift', async () => {
+      const { captureConfig, recheckBaseline } = await import('../src/backup/backup.js');
+      const { orchestrator, store } = makeStack();
+      const sim = await startModbusSim({ port: 0 });
+      const ses = orchestrator.openSession({ driverId: 'modbus-tcp', host: '127.0.0.1', port: sim.port });
+      const base = (await captureConfig(orchestrator, store, ses.id, { name: 'before' })).backup;
+      await new Promise((r) => { sim.server.close(r); sim.server.closeAllConnections?.(); });
+      await assert.rejects(recheckBaseline(orchestrator, store, base.id), /nothing could be read.*ECONNREFUSED/);
+      await assert.rejects(captureConfig(orchestrator, store, ses.id, { name: 'offline' }), /nothing could be read/);
+      assert.strictEqual(store.listBackups().length, 1);
+    });
+    await test('points behind a failed read are "unread", not removed or added', async () => {
+      const { normalizeSnapshot, diffSnapshots } = await import('../src/backup/backup.js');
+      const id = { verb: 'identify', result: { model: 'X1' } };
+      const tree = (error) => ({ verb: 'browse', result: { tree: [{ area: 'coils', points: [{ ref: '0', value: 1 }] }, error ? { area: 'holding', error } : { area: 'holding', points: [{ ref: '0', value: 5 }] }] } });
+      const good = normalizeSnapshot([id, tree()]);
+      for (const bad of [normalizeSnapshot([id, tree('ETIMEDOUT')]), normalizeSnapshot([id, { verb: 'browse', error: 'ETIMEDOUT' }])]) {
+        for (const [a, b] of [[good, bad], [bad, good]]) {
+          const d = diffSnapshots(a, b);
+          assert.strictEqual(d.summary.drifted, 0);
+          assert.ok(d.summary.unread >= 1);
+          assert.strictEqual(d.severity, 'warn');
+        }
+      }
+    });
+    await test('connection settings reach every verb, and a baseline remembers them', async () => {
+      const { captureConfig, recheckBaseline } = await import('../src/backup/backup.js');
+      const { orchestrator, store } = makeStack();
+      const sim = await startS7Sim({ acceptRack: 0, acceptSlot: 2, refuseWrongSlot: true });
+      try {
+        const open = (settings) => orchestrator.openSession({ driverId: 's7comm', host: '127.0.0.1', port: sim.port, settings });
+        const ses = open({ rack: 0, slot: '2' });
+        assert.strictEqual((await orchestrator.runVerb(ses.id, 'identify', {})).error, null);
+        assert.strictEqual((await orchestrator.diagnose(ses.id, {})).verdicts[0].severity, 'ok');
+        // A value given for one call still wins.
+        assert.strictEqual((await orchestrator.diagnose(ses.id, { slot: 1 })).verdicts[0].severity, 'error');
+        const base = (await captureConfig(orchestrator, store, ses.id, {})).backup;
+        assert.deepStrictEqual(base.connection.settings, { rack: 0, slot: 2 });
+        assert.strictEqual((await recheckBaseline(orchestrator, store, base.id)).severity, 'ok');
+        assert.throws(() => open({ slot: 99 }), /slot/);
+        assert.throws(() => open({ nonsense: 1 }), /no connection setting/);
+      } finally { sim.server.close(); }
+    });
+    await test('a baseline never stores the login; recheck takes it from an open session', async () => {
+      const { captureConfig, recheckBaseline, DriftWatcher } = await import('../src/backup/backup.js');
+      const { orchestrator, store } = makeStack();
+      const broker = await startMqttBroker({ username: 'ops', password: 'hunter2' });
+      try {
+        const target = { driverId: 'mqtt', host: '127.0.0.1', port: broker.port, settings: { username: 'ops', password: 'hunter2' } };
+        const ses = orchestrator.openSession(target);
+        const base = (await captureConfig(orchestrator, store, ses.id, {})).backup;
+        assert.doesNotMatch(JSON.stringify(base), /hunter2/);
+        assert.deepStrictEqual(base.connection.needs, ['password']);
+        assert.strictEqual((await recheckBaseline(orchestrator, store, base.id)).severity, 'ok');
+        // Let the watch's own first check finish: its session holds the login too.
+        let firstCheck;
+        const checked = new Promise((r) => { firstCheck = r; });
+        const watcher = new DriftWatcher({ orchestrator, store, emit: () => firstCheck() });
+        watcher.start(base.id, 300);
+        await checked;
+        orchestrator.closeSession(ses.id);
+        await assert.rejects(recheckBaseline(orchestrator, store, base.id), /password is not stored/);
+        // The watch keeps the login it started with.
+        assert.strictEqual((await watcher.tick(base.id))?.severity, 'ok');
+        watcher.stopAll();
+      } finally { await broker.close?.(); broker.server?.close?.(); }
+    });
+    await test('a 0.1.0 evidence database opens and keeps its baselines', async () => {
+      const { EvidenceStore } = await import('../src/evidence/store.js');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldscope-old-'));
+      const old = new EvidenceStore({ dir });
+      const b = old.saveBackup({ driver_id: 'icmp', name: 'old', address: 'h', snapshot: { points: [] } });
+      old.db.exec('ALTER TABLE backup DROP COLUMN connection');
+      old.db.close();
+      const now = new EvidenceStore({ dir });
+      assert.strictEqual(now.getBackup(b.id).name, 'old');
+      assert.strictEqual(now.getBackup(b.id).connection, null);
+      now.db.close();
+    });
     await test('export → import round-trips a baseline snapshot', async () => {
       const { captureConfig } = await import('../src/backup/backup.js');
       const { orchestrator, store } = makeStack();
@@ -1590,6 +1669,29 @@ async function main() {
     assert.strictEqual(next({ tags: ['v0.1.3'], packageVersion: '0.5.0' }), '0.5.0');
     assert.strictEqual(next({ tags: ['v0.1.0', 'v0.1.1'], headTags: ['v0.1.1'] }), '0.1.1');
     assert.throws(() => stamp('nonsense', os.tmpdir()), /not a version/);
+  });
+  await test('ping output is read correctly on Windows in any language, and on macOS', async () => {
+    const { parseWindows, parseUnix, pingArgs } = await import('../src/drivers/icmp.js');
+    const summary = '\r\n    Minimum = 10ms, Maximum = 14ms, Mittelwert = 12ms\r\n';
+    const german = `Antwort von 10.0.0.5: Bytes=32 Zeit=12ms TTL=64\r\nZeit\u00fcberschreitung der Anforderung.\r\nAntwort von 10.0.0.5: Bytes=32 Zeit<1ms TTL=64\r\nZeit\u00fcberschreitung der Anforderung.\r\n    Pakete: Gesendet = 4, Empfangen = 2, Verloren = 2${summary}`;
+    const de = parseWindows(german, 4);
+    assert.deepStrictEqual([de.transmitted, de.received, de.loss, de.times], [4, 2, 0.5, [12, 1]]);
+    // French puts a space before "ms".
+    assert.strictEqual(parseWindows('R\u00e9ponse de 10.0.0.5 : octets=32 temps=12 ms TTL=128', 1).received, 1);
+    assert.strictEqual(parseWindows(`Reply from fe80::1: time<1ms \r\nReply from fe80::1: time=3ms \r\n${summary}`, 2).received, 2);
+    // Windows counts this reply from a router as "Received".
+    assert.strictEqual(parseWindows('Reply from 10.0.0.1: Destination host unreachable.\r\n    Packets: Sent = 1, Received = 1, Lost = 0 (0% loss),', 1).received, 0);
+    const mac = parseUnix('64 bytes from 10.0.0.5: icmp_seq=0 ttl=64 time=1.234 ms\n\n4 packets transmitted, 1 packets received, 75.0% packet loss');
+    assert.deepStrictEqual([mac.transmitted, mac.received, mac.loss], [4, 1, 0.75]);
+    assert.ok(pingArgs('darwin', 'h', 4).includes('-t') && !pingArgs('darwin', 'h', 4).includes('-w'));
+    assert.ok(!pingArgs('linux', 'h', 4).includes('-t'));
+  });
+  await test('ping reports an unknown name as such, and never passes it as an option', async () => {
+    const { orchestrator } = makeStack();
+    for (const host of ['no-such-host.invalid', '-f']) {
+      const ses = orchestrator.openSession({ driverId: 'icmp', host });
+      await assert.rejects(orchestrator.diagnose(ses.id, {}), /no address found/);
+    }
   });
   await test('a missing ping binary is an error, not a host-unreachable verdict', async () => {
     const { orchestrator } = makeStack();

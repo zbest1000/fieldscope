@@ -1,10 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { useStore } from '../store.js';
 import { Verdict, Json, Btn, Icon, Badge, EmptyState, SeverityChip } from './ui.jsx';
 
 // Evidence & reporting view (§7, §9): session timeline, replay, session diff
 // ("this worked yesterday"), and the non-disableable audit log.
 export default function Evidence() {
+  const { flash, lastDrift } = useStore();
+  // Button handlers: show why something failed instead of doing nothing.
+  const guard = (fn) => async (...args) => {
+    try {
+      await fn(...args);
+    } catch (err) {
+      flash(err.message);
+    }
+  };
   const [sessions, setSessions] = useState([]);
   const [selected, setSelected] = useState(null);
   const [artifacts, setArtifacts] = useState([]);
@@ -23,9 +33,9 @@ export default function Evidence() {
     setSessions(sessions);
     setAudit(entries);
     setBackups(backups);
-    setWatches(watches.map((w) => w.baselineId));
+    setWatches(watches);
   }
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => { guard(refresh)(); }, [lastDrift]);
 
   async function open(s) {
     setSelected(s);
@@ -68,7 +78,7 @@ export default function Evidence() {
     setView('drift');
   }
   async function toggleWatch(id) {
-    if (watches.includes(id)) await api.unwatchBaseline(id);
+    if (watches.some((w) => w.baselineId === id)) await api.unwatchBaseline(id);
     else await api.watchBaseline(id, 300);
     await refresh();
   }
@@ -134,11 +144,11 @@ export default function Evidence() {
         {view === 'diff' && diffRows ? (
           <DiffView rows={diffRows} />
         ) : view === 'timeline' && selected ? (
-          <Timeline session={selected} artifacts={artifacts} onCapture={() => captureBaseline(selected)} />
+          <Timeline session={selected} artifacts={artifacts} onCapture={() => guard(captureBaseline)(selected)} />
         ) : view === 'drift' && drift ? (
           <DriftView drift={drift} />
         ) : view === 'backups' ? (
-          <BackupsView backups={backups} pick={backupPick} watches={watches} onToggle={toggleBackupPick} onDrift={runDrift} onRecheck={recheck} onToggleWatch={toggleWatch} onImport={importBaseline} />
+          <BackupsView backups={backups} pick={backupPick} watches={watches} onToggle={toggleBackupPick} onDrift={guard(runDrift)} onRecheck={guard(recheck)} onToggleWatch={guard(toggleWatch)} onImport={importBaseline} />
         ) : (
           <AuditView audit={audit} />
         )}
@@ -256,33 +266,47 @@ function BackupsView({ backups, pick, watches, onToggle, onDrift, onRecheck, onT
       {backups.length === 0 ? (
         <EmptyState title="No baselines yet" icon="layers">Open a session and use “Save config baseline”, or import one.</EmptyState>
       ) : (
-        <div className="surface rounded-xl overflow-hidden">
+        <div className="surface rounded-xl overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="bg-gradient-to-b from-white/[0.05] to-transparent text-slate-500">
-                {['', 'name', 'driver', 'address', 'points', 'captured', ''].map((h, i) => (
+                {['', 'name', 'address', 'points', 'captured', ''].map((h, i) => (
                   <th key={i} className="px-3 py-2 text-left font-medium">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {backups.map((b) => (
-                <tr key={b.id} className={`border-t border-edge/50 hover:bg-white/[0.02] ${pick.includes(b.id) ? 'bg-white/5' : ''}`}>
+              {backups.map((b) => {
+                const watch = watches.find((w) => w.baselineId === b.id);
+                return (
+                <React.Fragment key={b.id}>
+                <tr className={`border-t border-edge/50 hover:bg-white/[0.02] ${pick.includes(b.id) ? 'bg-white/5' : ''}`}>
                   <td className="px-3 py-2"><input type="checkbox" checked={pick.includes(b.id)} onChange={() => onToggle(b.id)} className="accent-emerald-500" /></td>
-                  <td className="px-3 py-2 text-slate-200">{b.name} {watches.includes(b.id) && <Badge tone="emerald" className="ml-1">watching</Badge>}</td>
-                  <td className="px-3 py-2 text-slate-400">{b.driver_id}</td>
+                  <td className="px-3 py-2 text-slate-200">{b.name} {watch && <Badge tone="emerald" className="ml-1">watching</Badge>}
+                    <div className="text-slate-500">{b.driver_id}</div>
+                  </td>
                   <td className="px-3 py-2 font-mono text-slate-500">{b.address}</td>
                   <td className="px-3 py-2 text-slate-400">{b.point_count}</td>
                   <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{new Date(b.created_at).toLocaleString()}</td>
                   <td className="px-3 py-2 whitespace-nowrap text-right">
                     <div className="inline-flex items-center gap-1">
                       <Btn size="sm" variant="ghost" onClick={() => onRecheck(b.id)}>Recheck</Btn>
-                      <Btn size="sm" variant={watches.includes(b.id) ? 'subtle' : 'ghost'} onClick={() => onToggleWatch(b.id)}>{watches.includes(b.id) ? 'Unwatch' : 'Watch'}</Btn>
+                      <Btn size="sm" variant={watch ? 'subtle' : 'ghost'} onClick={() => onToggleWatch(b.id)}>{watch ? 'Unwatch' : 'Watch'}</Btn>
                       <a href={`/api/backups/${b.id}/export`} className="text-slate-500 hover:text-slate-200 px-1.5 py-1" title="Export baseline as JSON"><Icon name="download" size={13} /></a>
                     </div>
                   </td>
                 </tr>
-              ))}
+                {watch?.last && (
+                  <tr>
+                    <td />
+                    <td colSpan={5} className={`px-3 pb-2 ${watch.last.severity === 'ok' ? 'text-slate-500' : 'text-amber-300'}`}>
+                      Last check {new Date(watch.last.at).toLocaleTimeString()}: {watch.last.title}
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -298,7 +322,7 @@ function BackupsView({ backups, pick, watches, onToggle, onDrift, onRecheck, onT
 function DriftView({ drift }) {
   const { summary, severity, title, rows, baseline, current } = drift;
   const shown = rows.filter((r) => r.status !== 'unchanged');
-  const tone = { changed: 'amber', added: 'emerald', removed: 'hazard' };
+  const tone = { changed: 'amber', added: 'emerald', removed: 'hazard', unread: 'slate' };
   return (
     <div className="animate-fade-in">
       <div className="flex items-center gap-3 mb-1">
@@ -307,7 +331,7 @@ function DriftView({ drift }) {
         <Badge tone={summary.drifted ? 'amber' : 'emerald'}>{summary.drifted} drifted / {summary.total}</Badge>
       </div>
       <p className="text-sm text-slate-300 mb-1">{title}</p>
-      <p className="text-xs text-slate-500 mb-4">baseline <span className="text-slate-300">{baseline?.name}</span> → <span className="text-slate-300">{current?.name}</span></p>
+      <p className="text-xs text-slate-500 mb-4">baseline <span className="text-slate-300">{baseline?.name}</span> → <span className="text-slate-300">{current?.name || 'device now'}</span></p>
       {shown.length === 0 ? (
         <EmptyState title="No drift — every point matches the baseline" icon="ok" />
       ) : (

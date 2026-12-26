@@ -27,9 +27,10 @@ export class Orchestrator {
   }
 
   // ---- sessions ------------------------------------------------------------
-  openSession({ driverId, host, port, unitId, targetId, operator, sourceAdapter, vlan }) {
+  openSession({ driverId, host, port, unitId, targetId, operator, sourceAdapter, vlan, settings }) {
     const driver = this.registry.get(driverId);
     if (!driver) throw new Error(`unknown driver ${driverId}`);
+    const connection = checkSettings(driver.manifest, settings);
     const row = this.store.createSession({
       driver_id: driverId,
       target_id: targetId,
@@ -45,6 +46,7 @@ export class Orchestrator {
       host,
       port,
       unitId: unitId ?? 1,
+      settings: connection,
       armed: false,
       armExpires: 0,
       rate: { ...DEFAULT_RATE, tokens: DEFAULT_RATE.capacity, last: nowMs() },
@@ -117,7 +119,7 @@ export class Orchestrator {
     if (verb === 'write') {
       throw new Error('writes must go through prepareWrite() + confirmWrite() (double-gate)');
     }
-    params = validateParams(driver.manifest.params?.[verb], params);
+    params = validateParams(driver.manifest.params?.[verb], { ...rt.settings, ...params });
     this.#spendToken(rt);
 
     const ctx = this.#ctx(rt, params);
@@ -134,7 +136,7 @@ export class Orchestrator {
     const rt = this.getSession(sessionId);
     const driver = this.registry.get(rt.driverId);
     if (!driver.verbs.diagnose) throw new Error(`${rt.driverId} has no diagnose verb`);
-    params = validateParams(driver.manifest.params?.diagnose, params);
+    params = validateParams(driver.manifest.params?.diagnose, { ...rt.settings, ...params });
     this.#spendToken(rt);
     const ctx = this.#ctx(rt, params);
     const res = await driver.verbs.diagnose(ctx);
@@ -162,7 +164,7 @@ export class Orchestrator {
     const rt = this.getSession(sessionId);
     const driver = this.registry.get(rt.driverId);
     if (!driver.manifest.write_capable) throw new Error(`${rt.driverId} is not write-capable`);
-    params = validateParams(driver.manifest.params?.write, params);
+    params = validateParams(driver.manifest.params?.write, { ...rt.settings, ...params });
 
     // A driver whose write isn't a single register/value (e.g. a PROFINET DCP
     // Set that reconfigures a station name or IP/subnet/gateway, or a DHCP lease
@@ -251,7 +253,7 @@ export class Orchestrator {
     const rt = this.getSession(sessionId);
     const driver = this.registry.get(rt.driverId);
     if (!driver.verbs.monitorSample) throw new Error(`${rt.driverId} has no monitor`);
-    params = validateParams(driver.manifest.params?.monitor, params);
+    params = validateParams(driver.manifest.params?.monitor, { ...rt.settings, ...params });
     const cadence = Math.max(250, params.cadence ?? 1000);
     const monitorId = `mon_${crypto.randomBytes(4).toString('hex')}`;
     const stats = { count: 0, ok: 0, min: Infinity, max: -Infinity, sum: 0, samples: [] };
@@ -374,6 +376,16 @@ export class Orchestrator {
     this.emit('artifact', { sessionId: rt.id, artifact: saved });
     return saved;
   }
+}
+
+// Session-wide connection settings. Blank means "use the driver's default".
+function checkSettings(manifest, settings = {}) {
+  const given = {};
+  for (const [key, value] of Object.entries(settings || {})) {
+    if (!manifest.connection[key]) throw new Error(`${manifest.id} has no connection setting "${key}"`);
+    if (value !== '' && value != null) given[key] = value;
+  }
+  return validateParams(manifest.connection, given);
 }
 
 function stddev(xs) {

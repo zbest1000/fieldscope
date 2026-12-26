@@ -23,16 +23,17 @@ export const manifest = {
   describe:
     'CONNACK verdicts (auth, protocol), topic-tree explorer with retained/LWT visibility, ARM-gated publish with retained read-back.',
   verbs: ['connect', 'identify', 'browse', 'write', 'monitor', 'diagnose'],
+  connection: ['username', 'password'],
   params: {
     connect: {
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
     browse: {
       filter: { type: 'string', default: '#' },
       window_ms: { type: 'number', default: 2000, min: 500, max: 10000 },
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
     write: {
       topic: { type: 'string', default: 'fieldscope/test' },
@@ -40,19 +41,19 @@ export const manifest = {
       qos: { type: 'enum', options: ['0', '1'], default: '0' },
       retain: { type: 'enum', options: ['no', 'retained'], default: 'no' },
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
     identify: {
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
     monitor: {
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
     diagnose: {
       username: { type: 'string' },
-      password: { type: 'string' },
+      password: { type: 'string', secret: true },
     },
   },
 };
@@ -181,6 +182,7 @@ export const verbs = {
           session_present: facts.connack.session_present ?? null,
           rtt_ms: facts.rtt_ms ?? null,
         },
+        error: facts.connack.code === 0 ? null : `the broker did not accept the connection (${facts.connack.code})`,
       }),
       facts,
     };

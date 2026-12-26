@@ -23,11 +23,12 @@ export const manifest = {
   describe:
     'System identity, per-port error/discard counters (the flaky-cable detector), uptime monitor.',
   verbs: ['identify', 'read', 'monitor', 'diagnose'],
+  connection: ['community'],
   params: {
-    identify: { community: { type: 'string', default: 'public' } },
-    read: { community: { type: 'string', default: 'public' } },
-    monitor: { community: { type: 'string', default: 'public' } },
-    diagnose: { community: { type: 'string', default: 'public' } },
+    identify: { community: { type: 'string', secret: true, default: 'public' } },
+    read: { community: { type: 'string', secret: true, default: 'public' } },
+    monitor: { community: { type: 'string', secret: true, default: 'public' } },
+    diagnose: { community: { type: 'string', secret: true, default: 'public' } },
   },
 };
 

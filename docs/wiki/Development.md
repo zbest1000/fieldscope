@@ -58,6 +58,8 @@ export const manifest = {
   transport: ['tcp'],
   default_port: 1234,
   verbs: ['identify', 'diagnose'],
+  // List params that address or log in to the device in `connection`. They move
+  // to the target bar and reach every verb. Mark logins `secret: true`.
   params: { identify: { timeout: { type: 'number', default: 3000, min: 100, max: 10000 } } },
 };
 

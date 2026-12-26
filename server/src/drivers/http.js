@@ -27,6 +27,7 @@ export const manifest = {
   describe:
     'Probe an HTTP/REST endpoint: status-code verdict, latency, and JSON-body decode into a browsable point tree.',
   verbs: ['identify', 'read', 'monitor', 'diagnose'],
+  connection: ['scheme'],
   params: {
     identify: {
       scheme: { type: 'enum', options: ['auto', 'http', 'https'], default: 'auto' },
