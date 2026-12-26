@@ -2,7 +2,9 @@
 
 **A read-only, evidence-first diagnostics workbench for OT + IT + IIoT/IoT protocols.**
 
-*Working title: Fieldscope (by Connected Core Industries). Status: design specification, pre-implementation.*
+*By Connected Core Industries.*
+
+> **This is the design specification, not a description of the current release.** It covers the long-term plan, including protocols, packet capture and write protections that are not built. For what works today, see the [protocol reference](wiki/Protocol-Reference.md) and [limitations](wiki/Limitations.md).
 
 ---
 

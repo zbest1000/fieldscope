@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Fieldscope: diagnostics for industrial and IT networks</title>
+<meta name="description" content="Point Fieldscope at a device and it tells you what is wrong and what to check next. Open source, offline, 20 protocols including Modbus, S7, BACnet and DNP3.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><nav class="wrap" aria-label="Main"><a class="name" href="./">Fieldscope</a><a href="docs/">Documentation</a><a href="https://github.com/zbest1000/fieldscope/releases">Download</a><a href="https://github.com/zbest1000/fieldscope">GitHub</a></nav></header>
+<main>
+<section class="hero"><div class="wrap">
+  <h1>Find out what is wrong with the device</h1>
+  <p class="lead">Fieldscope checks industrial and IT equipment over the network, explains the fault in plain language, and keeps the evidence.</p>
+  <div class="actions"><a class="btn" href="docs/quick-start.html">Try it with simulated devices</a><a href="docs/installation.html">Install it</a></div>
+  <div class="frame">
+    <p>A Modbus reply from the simulator lab:</p>
+    <ol class="bytes">
+      <li><b>00 28</b>Transaction 40</li>
+      <li><b>00 00</b>Modbus protocol</li>
+      <li><b>00 03</b>3 bytes follow</li>
+      <li><b>01</b>Unit 1</li>
+      <li class="hit"><b>83</b>Read failed</li>
+      <li class="hit"><b>0b</b>Target device did not respond</li>
+    </ol>
+    <div class="verdict">
+      <div><h2>Gateway reachable, downstream slave not responding</h2><p>The gateway is answering. The device behind it is offline, mis-wired, or set to the wrong unit ID.</p></div>
+      <div><p><strong>What to check next</strong></p><ul><li>Unit ID matches the device’s configured address</li><li>RS-485 A/B polarity and termination on the downstream segment</li></ul></div>
+    </div>
+  </div>
+</div></section>
+
+<section class="sec wrap pair">
+  <div><h2>From symptom to cause</h2><p>A switch port can be up and still be the problem. Here Fieldscope reads the port’s error counters over SNMP and points to the cabling.</p><p>The verdicts come from 111 rules in plain text files. You can read them, change them and add your own.</p></div>
+  <img class="shot" src="images/snmp.webp" width="2040" height="1200" alt="Fieldscope warning that a network interface is up but accumulating errors, with steps to check the cable">
+</section>
+
+<section class="sec wrap pair flip">
+  <div><h2>A record of what you found</h2><p>Every check is saved. Reopen last week’s session, compare it with today’s, or export a report for the handover file.</p><p>Save a device’s settings as a baseline and Fieldscope can show you what has changed since.</p></div>
+  <img class="shot" src="images/evidence.webp" width="2040" height="1200" loading="lazy" alt="The Evidence page showing saved sessions and one session’s verdict and results">
+</section>
+
+<section class="sec wrap pair">
+  <div><h2>Read-only until you decide otherwise</h2><p>To change a value you arm the session, then confirm that one write with the current and proposed values side by side. Arming expires after five minutes, and every write is logged.</p></div>
+  <img class="shot" src="images/write.webp" width="2040" height="1200" loading="lazy" alt="Confirming a write that changes a Modbus register from 1000 to 1500, with the top bar in amber">
+</section>
+
+<section class="sec wrap">
+  <h2>20 protocols, one way of working</h2>
+  <dl class="protos">
+    <dt>Industrial</dt><dd>Modbus TCP, EtherNet/IP, S7comm, PROFINET DCP (simulator only)</dd>
+    <dt>Utility and building</dt><dd>BACnet/IP, DNP3, IEC 60870-5-104</dd>
+    <dt>IIoT</dt><dd>MQTT, Sparkplug B, OPC UA (endpoints and security), CoAP</dd>
+    <dt>Network and IT</dt><dd>Ping, IP scanner, TCP/UDP probe, DHCP, DNS, NTP, TLS, HTTP, SNMP</dd>
+  </dl>
+  <p><a href="docs/protocol-reference.html">See what each one can do</a></p>
+</section>
+
+<section class="limits"><div class="wrap">
+  <h2>Before you use it on site</h2>
+  <ul>
+    <li>Version 0.1.0 is a pre-release, tested against simulators and not yet on field hardware.</li>
+    <li>It has no login. Anyone who can reach its port can use it, so keep it on your own machine or behind a firewall.</li>
+    <li>It works offline and sends nothing to us or anyone else.</li>
+    <li>Read the <a href="docs/limitations.html">limitations</a> and <a href="docs/security.html">security notes</a> first.</li>
+  </ul>
+</div></section>
+
+<section class="sec wrap start">
+  <h2>Try it in five minutes</h2>
+  <p>With Docker, this starts Fieldscope and 22 simulated devices, some of them faulty:</p>
+<pre><code>git clone https://github.com/zbest1000/fieldscope.git
+cd fieldscope
+docker compose --profile lab up --build</code></pre>
+  <p>Then open <code>http://localhost:5100</code> and follow the <a href="docs/quick-start.html">quick start</a>. For Windows and offline machines, see <a href="docs/installation.html">installation</a>.</p>
+</section>
+</main>
+<footer class="foot"><div class="wrap"><p>Fieldscope by Connected Core Industries. MIT licence.</p><a href="docs/">Documentation</a><a href="https://github.com/zbest1000/fieldscope/issues">Report a problem</a></div></footer>
+</body>
+</html>
