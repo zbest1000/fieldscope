@@ -23,7 +23,7 @@ node server/test/sim-lab.js                # host name: 127.0.0.1
 | MQTT | 1883 | Open broker |
 | MQTT | 1884 | Needs user `ops`, password `secret` |
 | Sparkplug B | 1883 | Edge node `Plant1/Line3` |
-| OPC UA | 4840 | One unsecured and one secured endpoint |
+| OPC UA | 4840 | One unsecured and two secured endpoints; a boiler with five variables, one of them faulty |
 | SNMP | 1161/udp | Community `public`; errors on `eth1` |
 | HTTP | 8080 | `/health` works; `/secure` returns 401; `/boom` returns 500 |
 | CoAP | 5683/udp | Temperature, humidity and LED resources |

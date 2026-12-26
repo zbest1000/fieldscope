@@ -6,14 +6,21 @@
 // GetEndpoints service call (MSG) with a small endpoint list — one unsecured
 // (None) endpoint and one secured (Basic256Sha256 / SignAndEncrypt) — so the
 // driver's `browse` verb can enumerate real EndpointDescriptions.
+//
+// Clients can also sign in and read the small address space in NODES. Browse
+// returns two references at a time and responses are split into chunks, so the
+// client's paging and reassembly are exercised.
 
 import net from 'node:net';
+import crypto from 'node:crypto';
+import { Reader, array, bytes, f64, encodeNodeId, typeId } from '../src/drivers/opcua-client.js';
 
 const SEC_POLICY_NONE = 'http://opcfoundation.org/UA/SecurityPolicy#None';
 const SEC_POLICY_B256 = 'http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256';
 const TRANSPORT_URI = 'http://opcfoundation.org/UA-Profile/Transport/uatcp-uasc-uabinary';
 
-export function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x80830000, serverName = 'Fieldscope OPC UA Sim' } = {}) {
+export function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x80830000, serverName = 'Fieldscope OPC UA Sim', username = null, securedOnly = false } = {}) {
+  const stats = { sessions: 0 };
   const server = net.createServer((socket) => {
     let pending = Buffer.alloc(0);
     socket.on('data', (chunk) => {
@@ -36,7 +43,61 @@ export function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x
       return;
     }
     if (type === 'OPN') { socket.write(buildOpn()); return; }
-    if (type === 'MSG') { socket.write(buildGetEndpointsResponse(socket, serverName)); return; }
+    if (type === 'MSG') { socket.write(service(frame, socket)); return; }
+  }
+
+  function service(frame, socket) {
+    const r = new Reader(frame, 16);
+    const seq = r.u32();
+    r.u32();
+    const type = r.nodeId();
+    r.nodeId(); r.dateTime(); r.u32(); r.u32(); r.str(); r.u32(); r.extensionObject();
+    const reply = (id, body, status = 0) => message(seq, Buffer.concat([typeId(id), responseHeader(status), body]));
+    const fault = (status) => reply(397, Buffer.alloc(0), status);
+    const endpoints = () => endpointList(socket, serverName, { username, securedOnly });
+    if (type === 'i=428') return reply(431, array(endpoints()));
+    if (type === 'i=461') {
+      stats.sessions += 1;
+      socket.once('close', () => { if (socket.session) stats.sessions -= 1; });
+      socket.session = true;
+      return reply(464, Buffer.concat([
+        encodeNodeId('ns=1;i=1'), encodeNodeId('ns=1;i=77'), f64(60000), bytes(NONCE), byteStringNull(),
+        array(endpoints()), i32le(-1), uaString(null), byteStringNull(), u32(0),
+      ]));
+    }
+    if (type === 'i=467') {
+      r.str(); r.bytes(); r.i32(); r.i32();
+      const kind = r.nodeId();
+      r.u8();
+      const token = new Reader(r.bytes());
+      token.str();
+      if (kind === 'i=324' && token.str() !== username) return fault(0x801f0000);
+      return reply(470, Buffer.concat([bytes(NONCE), i32le(-1), i32le(-1)]));
+    }
+    if (type === 'i=473') { if (socket.session) stats.sessions -= 1; socket.session = false; return reply(476, Buffer.alloc(0)); }
+    const refs = (id, from) => {
+      const node = NODES[id];
+      if (!node) return Buffer.concat([u32(0x80340000), byteStringNull(), i32le(-1)]);
+      const page = (node.children || []).slice(from, from + 2);
+      const more = from + 2 < (node.children || []).length;
+      return Buffer.concat([u32(0), more ? bytes(Buffer.from(JSON.stringify([id, from + 2]))) : byteStringNull(), array(page.map(reference))]);
+    };
+    if (type === 'i=527') {
+      r.nodeId(); r.dateTime(); r.u32(); r.u32();
+      const ids = r.array((x) => { const id = x.nodeId(); x.u32(); x.nodeId(); x.u8(); x.u32(); x.u32(); return id; });
+      return reply(530, Buffer.concat([array(ids.map((id) => refs(id, 0))), i32le(-1)]));
+    }
+    if (type === 'i=533') {
+      r.u8();
+      const points = r.array((x) => JSON.parse(x.bytes().toString()));
+      return reply(536, Buffer.concat([array(points.map(([id, from]) => refs(id, from))), i32le(-1)]));
+    }
+    if (type === 'i=631') {
+      r.f64(); r.u32();
+      const wanted = r.array((x) => { const id = x.nodeId(); const attribute = x.u32(); x.str(); x.u16(); x.str(); return { id, attribute }; });
+      return reply(634, Buffer.concat([array(wanted.map(dataValue)), i32le(-1)]));
+    }
+    return fault(0x800b0000);
   }
 
   function buildAck() {
@@ -61,8 +122,54 @@ export function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x
   }
 
   return new Promise((resolve) => {
-    server.listen(port, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+    server.listen(port, '127.0.0.1', () => resolve({ server, stats, port: server.address().port }));
   });
+}
+
+const NONCE = crypto.randomBytes(32);
+
+const variable = (name, type, value, extra = {}) => ({ name, variable: true, type, value, ...extra });
+export const NODES = {
+  'i=85': { name: 'Objects', children: ['i=2253', 'ns=2;s=Boiler'] },
+  'i=2253': { name: 'Server', children: ['i=2258'] },
+  'i=2258': variable('CurrentTime', 13, Buffer.alloc(8)),
+  // Boiler refers back to Objects, as real address spaces contain loops.
+  'ns=2;s=Boiler': { name: 'Boiler', children: ['ns=2;s=Boiler.Temperature', 'ns=2;s=Boiler.Running', 'ns=2;s=Boiler.Recipe', 'ns=2;s=Boiler.Burner', 'i=85'] },
+  'ns=2;s=Boiler.Temperature': variable('Temperature', 11, f64(81.25)),
+  'ns=2;s=Boiler.Running': variable('Running', 1, Buffer.from([1])),
+  'ns=2;s=Boiler.Recipe': variable('Recipe', 12, uaString('Steam, 6 bar')),
+  'ns=2;s=Boiler.Burner': { name: 'Burner', children: ['ns=2;i=7', 'ns=2;i=8'] },
+  'ns=2;i=7': variable('Setpoints', 11, array([f64(70), f64(80), f64(90)]), { array: true }),
+  'ns=2;i=8': variable('FlameSensor', 11, null, { status: 0x808c0000 }),
+};
+
+function reference(id) {
+  const n = NODES[id];
+  return Buffer.concat([
+    typeId(35), u8(1), encodeNodeId(id), u16le(0), uaString(n.name), localizedText(n.name),
+    u32(n.variable ? 2 : 1), nodeIdNull(),
+  ]);
+}
+
+function dataValue({ id, attribute }) {
+  const n = NODES[id];
+  const bad = (status) => Buffer.concat([u8(2), u32(status)]);
+  if (!n) return bad(0x80340000);
+  if (attribute === 2) return Buffer.concat([u8(1), u8(6), i32le(n.variable ? 2 : 1)]);
+  if (!n.variable) return bad(0x80350000);
+  if (n.status) return bad(n.status);
+  return Buffer.concat([u8(1), u8(n.type | (n.array ? 0x80 : 0)), n.value]);
+}
+
+// Splits a response into chunks of at most 200 bytes.
+function message(seq, body) {
+  const out = [];
+  for (let o = 0; o < body.length; o += 200) {
+    const part = body.subarray(o, o + 200);
+    const last = o + 200 >= body.length;
+    out.push(Buffer.from(last ? 'MSGF' : 'MSGC', 'latin1'), u32(24 + part.length), u32(0x53550001), u32(0x746f6b31), u32(seq + out.length), u32(seq), part);
+  }
+  return Buffer.concat(out);
 }
 
 // OpenSecureChannelResponse (matches opcua.js parseOpn).
@@ -83,25 +190,16 @@ function buildOpn() {
   return Buffer.concat([Buffer.from('OPNF', 'latin1'), u32(8 + body.length), body]);
 }
 
-// GetEndpointsResponse with two endpoints (matches opcua.js parseGetEndpoints).
-function buildGetEndpointsResponse(socket, serverName) {
+function endpointList(socket, serverName, { username, securedOnly }) {
   const url = `opc.tcp://127.0.0.1:${socket.localPort}`;
-  const endpoints = [
-    endpointDescription(url, serverName, 1 /* None */, SEC_POLICY_NONE, 0),
-    endpointDescription(url, serverName, 3 /* SignAndEncrypt */, SEC_POLICY_B256, 3),
+  const secured = [
+    endpointDescription(url, serverName, 2 /* Sign */, SEC_POLICY_B256, 2, username),
+    endpointDescription(url, serverName, 3 /* SignAndEncrypt */, SEC_POLICY_B256, 3, username),
   ];
-  const body = Buffer.concat([
-    u32(0x53550001), u32(0x746f6b31), // SecureChannelId + TokenId
-    u32(2), u32(2), // SequenceHeader
-    nodeId4(431), // GetEndpointsResponse TypeId
-    responseHeader(),
-    i32le(endpoints.length),
-    ...endpoints,
-  ]);
-  return Buffer.concat([Buffer.from('MSGF', 'latin1'), u32(8 + body.length), body]);
+  return securedOnly ? secured : [endpointDescription(url, serverName, 1 /* None */, SEC_POLICY_NONE, 0, username), ...secured];
 }
 
-function endpointDescription(url, serverName, mode, policyUri, level) {
+function endpointDescription(url, serverName, mode, policyUri, level, username) {
   return Buffer.concat([
     uaString(url), // EndpointUrl
     uaString(`urn:fieldscope:${serverName}`), // ApplicationUri
@@ -114,17 +212,17 @@ function endpointDescription(url, serverName, mode, policyUri, level) {
     byteStringNull(), // ServerCertificate
     u32(mode), // SecurityMode
     uaString(policyUri), // SecurityPolicyUri
-    i32le(1), userTokenPolicy(), // UserIdentityTokens (one anonymous)
+    i32le(1), userTokenPolicy(username), // UserIdentityTokens
     uaString(TRANSPORT_URI), // TransportProfileUri
     u8(level), // SecurityLevel
   ]);
 }
 
 // UserTokenPolicy: PolicyId, TokenType, IssuedTokenType, IssuerEndpointUrl, SecurityPolicyUri
-function userTokenPolicy() {
+function userTokenPolicy(username) {
   return Buffer.concat([
-    uaString('anonymous'),
-    u32(0), // TokenType: Anonymous
+    uaString(username ? 'user' : 'anonymous'),
+    u32(username ? 1 : 0), // TokenType
     uaString(null),
     uaString(null),
     uaString(null),
@@ -133,8 +231,8 @@ function userTokenPolicy() {
 
 // ResponseHeader: timestamp, requestHandle, serviceResult, diagnostics,
 // stringTable(-1), additionalHeader(null ExtensionObject).
-function responseHeader() {
-  return Buffer.concat([dateTime0(), u32(0), u32(0), u8(0), i32le(-1), nodeIdNull(), u8(0)]);
+function responseHeader(status = 0) {
+  return Buffer.concat([dateTime0(), u32(0), u32(status), u8(0), i32le(-1), nodeIdNull(), u8(0)]);
 }
 
 function localizedText(text) {

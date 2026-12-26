@@ -47,5 +47,6 @@ Change the port to `5020` and run it again to see a healthy device.
 | EtherNet/IP | 44819 | A drive with a major unrecoverable fault |
 | BACnet/IP | 47809 | A controller that answers but is not operational |
 | OPC UA (Browse tab) | 4840 | A server that still offers an unsecured endpoint |
+| OPC UA (Read tab) | 4840 | A boiler with a failed flame sensor |
 
 The [simulator lab](Simulator-Lab.md) lists the rest. When you are ready for a real device, read [Limitations](Limitations.md) first.

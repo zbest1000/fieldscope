@@ -22,7 +22,7 @@ Fieldscope includes 20 drivers.
 | IEC 60870-5-104 | 2404 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | MQTT 3.1.1 | 1883 | ✓ | ✓ |  | ✓ | ✓ | ✓ |
 | Sparkplug B | 1883 |  | ✓ | ✓ |  | ✓ | ✓ |
-| OPC UA | 4840 | ✓ | ✓ |  |  | ✓ | ✓ |
+| OPC UA | 4840 | ✓ | ✓ | ✓ |  | ✓ | ✓ |
 | CoAP | 5683 | ✓ | ✓ | ✓ |  |  | ✓ |
 
 PROFINET DCP / LLDP works with the bundled simulator only. It cannot reach real devices yet.
@@ -109,7 +109,12 @@ Connects to a broker, lists topics seen during a short listening window, and pub
 Shows edge nodes, their birth and death state, and metric values. **Diagnose** detects sequence gaps and node deaths. A node that has not sent a birth message while you are listening shows aliases instead of names.
 
 ### OPC UA
-Checks the endpoint and lists the security modes and policies the server offers. **Browse** warns about unsecured endpoints. It does not sign in, browse the address space or read values.
+**Browse** lists the endpoints with their security modes, policies and sign-in types, and warns about unsecured ones. **Read** lists variables with their current values. Leave the node ID blank to search the whole server, or enter one such as `ns=2;s=Boiler.Temperature` to read a variable or everything below an object. **Diagnose** also checks that you can sign in.
+
+- Reading needs an endpoint with security mode `None`. Encrypted connections and certificate sign-in are not supported.
+- Sign-in is anonymous unless you enter a user name. The password is encrypted, but Fieldscope does not verify the server's certificate. If a server only accepts a readable password, Fieldscope does not send it.
+- A read stops at **max points** (200 by default) and says so. The server's own diagnostics are left out; enter `i=2253` to see them.
+- Structures are shown by type only. Monitor charts response time, not values.
 
 ### CoAP
 Discovers resources, reads them and explains error responses. DTLS is not supported.
