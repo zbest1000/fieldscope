@@ -1,6 +1,6 @@
 # Fieldscope compose stack.
 #
-#   docker compose up --build              → just the workbench on :5100
+#   docker compose up --build              → just the workbench on localhost:25100
 #   docker compose --profile lab up --build → workbench + simulated plant floor
 #
 # The lab profile starts a second container from the same image running every
@@ -22,7 +22,9 @@ services:
     build: .
     image: fieldscope:latest
     ports:
-      - "5100:5100"
+      # This machine only. Fieldscope has no login: see docs/wiki/Security.md before
+      # publishing it more widely.
+      - "127.0.0.1:25100:25100"
     volumes:
       - fieldscope-data:/data
     restart: unless-stopped

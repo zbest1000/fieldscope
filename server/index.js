@@ -14,10 +14,13 @@ import { EvidenceStore } from './src/evidence/store.js';
 import { RulesEngine } from './src/rules/engine.js';
 import { Orchestrator } from './src/orchestrator/orchestrator.js';
 import { renderSessionReport, toInventoryCsv } from './src/report/report.js';
+import { createAccessCheck, isLoopbackAddress } from './src/http/access.js';
 import { captureConfig, diffSnapshots, recheckBaseline, DriftWatcher } from './src/backup/backup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = process.env.PORT || 5100;
+const PORT = process.env.PORT || 25100;
+// Loopback unless told otherwise: there is no login, so reachable means usable.
+const HOST = process.env.HOST || '127.0.0.1';
 const DATA_DIR = process.env.FIELDSCOPE_DATA || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -26,7 +29,6 @@ const store = new EvidenceStore({ dir: DATA_DIR });
 const rules = new RulesEngine({ dir: path.join(__dirname, 'rulepacks') });
 
 const app = express();
-app.use(express.json());
 
 // Minimal request log for API calls — enough to follow a session from the
 // container logs without a logging framework.
@@ -40,8 +42,24 @@ app.use((req, res, next) => {
   next();
 });
 
+const refusal = createAccessCheck({
+  allowedHosts: [HOST, ...(process.env.FIELDSCOPE_ALLOWED_HOSTS || '').split(',')],
+});
+app.use((req, res, next) => {
+  const reason = refusal(req);
+  if (reason) return res.status(403).json({ error: reason });
+  next();
+});
+app.use(express.json());
+
 const server = http.createServer(app);
-const io = new SocketServer(server, { cors: { origin: '*' } });
+const io = new SocketServer(server, {
+  // Covers polling and WebSocket; the `cors` option would only cover polling.
+  allowRequest: (req, done) => {
+    const reason = refusal(req);
+    done(reason, !reason);
+  },
+});
 
 const orchestrator = new Orchestrator({
   registry,
@@ -236,8 +254,16 @@ if (fs.existsSync(clientDist)) {
   });
 }
 
-server.listen(PORT, () => {
-  console.log(`[fieldscope] backend on http://localhost:${PORT}`);
+server.listen(PORT, HOST, () => {
+  const { address, port } = server.address();
+  const everywhere = address === '0.0.0.0' || address === '::';
+  const shown = everywhere || address === '127.0.0.1' ? 'localhost' : address.includes(':') ? `[${address}]` : address;
+  console.log(`[fieldscope] backend on http://${shown}:${port}`);
+  if (!isLoopbackAddress(address)) {
+    console.warn(`[fieldscope] WARNING: listening on ${address}, which other machines may be able to reach.`);
+    console.warn('[fieldscope] WARNING: Fieldscope has no login. Anyone who can reach this port can read evidence and write to devices.');
+    console.warn('[fieldscope] WARNING: unset HOST to accept connections from this machine only.');
+  }
   console.log(`[fieldscope] drivers: ${registry.list().map((d) => d.id).join(', ')}`);
   console.log(`[fieldscope] rulepacks: ${rules.listPacks().map((p) => p.rulepack).join(', ')}`);
 });

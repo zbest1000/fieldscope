@@ -12,7 +12,7 @@ cd fieldscope
 docker compose --profile lab up --build
 ```
 
-Open `http://localhost:5100`. The simulated devices are at the host name `simlab`.
+Open `http://localhost:25100`. The simulated devices are at the host name `simlab`.
 
 With Node.js 20 or later instead:
 
@@ -22,7 +22,7 @@ npm start                          # terminal 1
 node server/test/sim-lab.js        # terminal 2
 ```
 
-Open `http://localhost:5100` and use `127.0.0.1` as the host.
+Open `http://localhost:25100` and use `127.0.0.1` as the host.
 
 ## 2. Diagnose a fault
 

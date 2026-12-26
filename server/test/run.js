@@ -31,6 +31,8 @@ import { startDhcpSim } from './dhcp-sim.js';
 import { startProfinetDcpSim } from './profinet-dcp-sim.js';
 import * as profinetDcp from '../src/drivers/profinet-dcp.js';
 import net from 'node:net';
+import http from 'node:http';
+import yaml from 'js-yaml';
 
 let passed = 0;
 let failed = 0;
@@ -54,6 +56,71 @@ function makeStack() {
   const orchestrator = new Orchestrator({ registry, store, rules, emit: (e, p) => events.push({ e, p }) });
   return { dir, registry, store, rules, orchestrator, events };
 }
+
+// ---- real-server helpers (network exposure tests) ----
+const TEST_DIR = path.dirname(new URL(import.meta.url).pathname);
+
+// Run server/index.js as a user would, on a free port with a throwaway store.
+// Pass HOST in `env` to set it; otherwise it is unset.
+async function startServer(env = {}) {
+  const { HOST: _h, FIELDSCOPE_ALLOWED_HOSTS: _a, ...base } = process.env;
+  const child = spawn(process.execPath, [path.join(TEST_DIR, '..', 'index.js')], {
+    env: { ...base, PORT: '0', FIELDSCOPE_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'fieldscope-srv-')), ...env },
+  });
+  let log = '';
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`server did not start:\n${log}`)); }, 10000);
+    const onData = (d) => {
+      log += d;
+      // The rulepacks line is the last of the startup banner.
+      if (/rulepacks: .*\n/.test(log)) { clearTimeout(timer); resolve(); }
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`server exited ${code}:\n${log}`)); });
+  });
+  const port = Number(/backend on http:\/\/\S+:(\d+)/.exec(log)?.[1]);
+  return {
+    port,
+    log: () => log,
+    stop: () => new Promise((r) => { child.removeAllListeners('exit'); child.on('exit', r); child.kill('SIGKILL'); }),
+  };
+}
+
+// Raw request, so tests control Host and Origin (fetch does not allow that).
+function request(port, { method = 'GET', url = '/api/health', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: url, headers, agent: false, timeout: 5000 }, (res) => {
+      let text = '';
+      res.on('data', (d) => { text += d; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on('upgrade', (res, socket) => { socket.destroy(); resolve({ status: res.statusCode, headers: res.headers, text: '' }); });
+    req.on('timeout', () => req.destroy(new Error('request timed out')));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+const wsUpgrade = (port, headers) => request(port, {
+  url: '/socket.io/?EIO=4&transport=websocket',
+  headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', ...headers },
+});
+
+const canConnect = (host, port) => new Promise((resolve) => {
+  const s = net.connect({ host, port, timeout: 1000 });
+  const done = (v) => { s.destroy(); resolve(v); };
+  s.on('connect', () => done(true));
+  s.on('error', () => done(false));
+  s.on('timeout', () => done(false));
+});
+
+// Addresses that only reach a listener bound beyond 127.0.0.1: this machine's
+// network addresses, plus 127.0.0.2 on Linux, where all of 127/8 is local.
+const nonDefaultAddresses = () => [
+  ...Object.values(os.networkInterfaces()).flat().filter((a) => a.family === 'IPv4' && !a.internal).map((a) => a.address),
+  ...(process.platform === 'linux' ? ['127.0.0.2'] : []),
+];
 
 async function main() {
   console.log('Fieldscope backend tests\n');
@@ -1522,6 +1589,98 @@ async function main() {
     } finally {
       process.env.PATH = PATH;
     }
+  });
+
+  // ---- network exposure: bind address, Host and Origin checks ----
+  console.log('network exposure');
+  for (const [label, env] of [['by default', {}], ['with an empty HOST', { HOST: '' }]]) {
+    await test(`${label} the server is reachable on 127.0.0.1 only, without a warning`, async () => {
+      const srv = await startServer(env);
+      try {
+        assert.strictEqual((await request(srv.port)).status, 200);
+        for (const addr of nonDefaultAddresses()) {
+          assert.strictEqual(await canConnect(addr, srv.port), false, `reachable on ${addr}`);
+        }
+        assert.doesNotMatch(srv.log(), /WARNING/);
+      } finally { await srv.stop(); }
+    });
+  }
+  await test('HOST=0.0.0.0 listens on every interface and logs a warning', async () => {
+    const srv = await startServer({ HOST: '0.0.0.0' });
+    try {
+      for (const addr of nonDefaultAddresses()) {
+        assert.strictEqual(await canConnect(addr, srv.port), true, `not reachable on ${addr}`);
+      }
+      assert.match(srv.log(), /WARNING.*0\.0\.0\.0/);
+      assert.match(srv.log(), /no login/);
+    } finally { await srv.stop(); }
+  });
+  await test('loopback addresses are recognised in every form', async () => {
+    const { isLoopbackAddress } = await import('../src/http/access.js');
+    for (const a of ['127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1']) assert.strictEqual(isLoopbackAddress(a), true, a);
+    for (const a of ['0.0.0.0', '::', '192.168.1.5', '::ffff:10.0.0.1', '10.127.0.1']) assert.strictEqual(isLoopbackAddress(a), false, a);
+  });
+
+  const local = await startServer();
+  const own = `localhost:${local.port}`;
+  const socketPoll = '/socket.io/?EIO=4&transport=polling';
+  try {
+    await test('REST refuses other web origins before the request takes effect', async () => {
+      const target = JSON.stringify({ name: 'evil', driver_id: 'modbus-tcp', address: '10.0.0.1:502' });
+      for (const origin of ['http://evil.example', 'null', 'http://localhost:9999', `http://evil.example:${local.port}`]) {
+        const res = await request(local.port, { method: 'POST', url: '/api/targets', headers: { Host: own, Origin: origin, 'Content-Type': 'application/json' }, body: target });
+        assert.strictEqual(res.status, 403, origin);
+        assert.strictEqual(res.headers['access-control-allow-origin'], undefined);
+      }
+      const list = await request(local.port, { url: '/api/targets', headers: { Host: own } });
+      assert.deepStrictEqual(JSON.parse(list.text).targets, []);
+    });
+    await test('REST accepts its own page and clients that send no Origin', async () => {
+      for (const headers of [{ Host: own, Origin: `http://${own}` }, { Host: own }, { Host: `[::1]:${local.port}` }]) {
+        assert.strictEqual((await request(local.port, { method: 'POST', url: '/api/rulepacks/reload', headers })).status, 200);
+      }
+    });
+    await test('Socket.IO refuses other web origins on polling and WebSocket', async () => {
+      const headers = { Host: own, Origin: 'http://evil.example' };
+      const poll = await request(local.port, { url: socketPoll, headers });
+      assert.strictEqual(poll.status, 403);
+      assert.strictEqual(poll.headers['access-control-allow-origin'], undefined);
+      assert.notStrictEqual((await wsUpgrade(local.port, headers)).status, 101);
+    });
+    await test('Socket.IO accepts its own page on polling and WebSocket', async () => {
+      const headers = { Host: own, Origin: `http://${own}` };
+      assert.strictEqual((await request(local.port, { url: socketPoll, headers })).status, 200);
+      assert.strictEqual((await wsUpgrade(local.port, headers)).status, 101);
+    });
+    // DNS rebinding: the attacker's own name resolves to 127.0.0.1, so Origin
+    // and Host agree and only the unknown name gives it away.
+    await test('a rebound host name is refused on REST and Socket.IO', async () => {
+      const evil = `evil.example:${local.port}`;
+      const headers = { Host: evil, Origin: `http://${evil}` };
+      assert.strictEqual((await request(local.port, { headers })).status, 403);
+      assert.strictEqual((await request(local.port, { headers: { Host: evil } })).status, 403);
+      assert.strictEqual((await request(local.port, { url: socketPoll, headers })).status, 403);
+      assert.notStrictEqual((await wsUpgrade(local.port, headers)).status, 101);
+    });
+  } finally { await local.stop(); }
+
+  await test('FIELDSCOPE_ALLOWED_HOSTS admits the named hosts only', async () => {
+    const srv = await startServer({ FIELDSCOPE_ALLOWED_HOSTS: 'Bench-PC, scope.example' });
+    try {
+      const status = async (headers) => (await request(srv.port, { headers })).status;
+      assert.strictEqual(await status({ Host: `bench-pc:${srv.port}`, Origin: `http://bench-pc:${srv.port}` }), 200);
+      // Reverse proxies often rewrite Host to the upstream address.
+      assert.strictEqual(await status({ Host: `127.0.0.1:${srv.port}`, Origin: 'https://scope.example' }), 200);
+      assert.strictEqual(await status({ Host: `127.0.0.1:${srv.port}`, Origin: 'https://scope.example:8443' }), 403);
+      assert.strictEqual(await status({ Host: 'other.example' }), 403);
+    } finally { await srv.stop(); }
+  });
+  await test('Docker image binds all interfaces; Compose publishes on loopback only', () => {
+    const root = path.join(TEST_DIR, '..', '..');
+    const runtime = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8').split(/^FROM /m).pop();
+    assert.match(runtime, /^(ENV)?\s+HOST=0\.0\.0\.0\b/m);
+    const compose = yaml.load(fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8'));
+    assert.deepStrictEqual(compose.services.fieldscope.ports, ['127.0.0.1:25100:25100']);
   });
 
   sim.server.close();
