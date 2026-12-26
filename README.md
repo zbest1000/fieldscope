@@ -43,7 +43,7 @@ Get the Windows installer or a portable bundle from [releases](https://github.co
 | Network and IT | ICMP, IP scanner, TCP/UDP probe, DHCP/BOOTP\*, DNS, NTP, TLS, HTTP, SNMP v1/v2c |
 | Industrial | Modbus TCP\*, EtherNet/IP, S7comm, PROFINET DCP\* (simulator only) |
 | Utility and building | BACnet/IP, DNP3, IEC 60870-5-104\* |
-| IIoT | MQTT\*, Sparkplug B, OPC UA (endpoints and security only), CoAP |
+| IIoT | MQTT\*, Sparkplug B, OPC UA (unencrypted reads), CoAP |
 
 \* Can also write. The [protocol reference](docs/wiki/Protocol-Reference.md) has the details and limits of each one.
 

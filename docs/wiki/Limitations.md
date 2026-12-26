@@ -13,7 +13,7 @@ If you try it on real equipment, please [report what happened](https://github.co
 | Area | Limitation |
 |---|---|
 | PROFINET DCP / LLDP | Works with the simulator only. It has no raw Ethernet access, so it cannot see real devices. |
-| OPC UA | Lists endpoints and security settings only. It does not read values. |
+| OPC UA | Reads values only from servers that allow connections without encryption. No writes, subscriptions or certificates. |
 | EtherNet/IP | Reads CIP attributes, not Logix tags by name. |
 | SNMP | v1 and v2c only. |
 | MQTT | No TLS and no MQTT 5. |

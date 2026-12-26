@@ -1069,9 +1069,11 @@ async function main() {
     const { orchestrator } = makeStack();
     const ses = orchestrator.openSession({ driverId: 'opcua', host: '127.0.0.1', port: uaSim.port });
     const art = await orchestrator.runVerb(ses.id, 'browse', {});
-    assert.strictEqual(art.result.endpoints, 2);
-    assert.strictEqual(art.result.secured, 1);
+    assert.strictEqual(art.result.endpoints, 3);
+    assert.strictEqual(art.result.secured, 2);
     assert.strictEqual(art.result.unsecured, 1);
+    // Endpoints share a URL. Each needs its own ref, or baselines merge them.
+    assert.strictEqual(new Set(art.result.tree.flatMap((a) => a.points.map((p) => p.ref))).size, 3);
     // One unsecured (None) group and one secured group, each with a policy type.
     const areas = art.result.tree.map((a) => a.area);
     assert.ok(areas.some((a) => a.startsWith('No security')));
@@ -1081,6 +1083,55 @@ async function main() {
     // A None endpoint alongside secured ones raises the security verdict.
     assert.strictEqual(art.verdicts?.[0]?.rule_id, 'unsecured-endpoint-offered');
     assert.strictEqual(art.verdicts[0].severity, 'warn');
+  });
+  await test('opcua read finds the variables and shows their values', async () => {
+    const { orchestrator } = makeStack();
+    const ses = orchestrator.openSession({ driverId: 'opcua', host: '127.0.0.1', port: uaSim.port });
+    const read = (params) => orchestrator.runVerb(ses.id, 'read', params);
+    const all = await read({});
+    assert.strictEqual(all.error, null);
+    assert.deepStrictEqual(all.result.tree.map((a) => [a.area, a.points.map((p) => [p.name, p.value, p.type])]), [
+      ['Boiler', [['Temperature', 81.25, 'Double'], ['Running', true, 'Boolean'], ['Recipe', 'Steam, 6 bar', 'String']]],
+      ['Boiler / Burner', [['Setpoints', '[70, 80, 90]', 'Double[3]'], ['FlameSensor', 'Bad_SensorFailure', '']]],
+    ]);
+    assert.match(all.result.note, /1 of 5 could not be read/);
+    const one = await read({ node: 'ns=2;s=Boiler.Temperature' });
+    assert.deepStrictEqual(one.result.tree[0].points.map((p) => p.value), [81.25]);
+    const few = await read({ max_points: 2 });
+    assert.strictEqual(few.result.points, 2);
+    assert.match(few.result.note, /Only the first 2/);
+    assert.match((await read({ node: 'ns=2;s=Missing' })).error, /Bad_NodeIdUnknown/);
+    assert.match((await read({ node: 'Boiler' })).error, /is not a node ID/);
+    assert.strictEqual(uaSim.stats.sessions, 0, 'every session must be closed');
+  });
+  await test('opcua explains refused sign-ins and encryption-only servers', async () => {
+    const locked = await startOpcuaSim({ username: 'ops' });
+    const secured = await startOpcuaSim({ securedOnly: true });
+    const { orchestrator } = makeStack();
+    const open = (port, settings) => orchestrator.openSession({ driverId: 'opcua', host: '127.0.0.1', port, settings }).id;
+    assert.match((await orchestrator.runVerb(open(locked.port), 'read', {})).error, /requires a user name/);
+    assert.strictEqual((await orchestrator.diagnose(open(locked.port))).verdicts[0].rule_id, 'sign-in-refused');
+    // This server offers no way to encrypt the password, so it is never sent.
+    const plain = await orchestrator.runVerb(open(locked.port, { username: 'ops', password: 'hunter2' }), 'read', {});
+    assert.match(plain.error, /will not send/);
+    assert.doesNotMatch(JSON.stringify(plain), /hunter2/);
+    assert.strictEqual((await orchestrator.diagnose(open(secured.port))).verdicts[0].rule_id, 'encryption-required');
+    locked.server.close(); secured.server.close();
+  });
+  await test('opcua survives malformed and truncated server messages', async () => {
+    const { Reader, UaError, messageComplete, statusText } = await import('../src/drivers/opcua-client.js');
+    assert.throws(() => new Reader(Buffer.from('ffffff7f', 'hex')).array((r) => r.u8()), UaError);
+    assert.throws(() => new Reader(Buffer.from([1, 2])).u32(), UaError);
+    assert.throws(() => new Reader(Buffer.alloc(200, 24)).variant(), UaError); // endlessly nested
+    assert.strictEqual(messageComplete(Buffer.from('4d53474600000000', 'hex')), true); // size 0 must not loop
+    assert.strictEqual(statusText(0x807d0000), 'Bad_TcpServerTooBusy');
+    const net = await import('node:net');
+    const junk = net.createServer((c) => { c.on('error', () => {}); c.once('data', () => c.end('HTTP/1.1 400 Bad Request\r\n\r\n')); });
+    await new Promise((r) => junk.listen(0, '127.0.0.1', r));
+    const { orchestrator } = makeStack();
+    const ses = orchestrator.openSession({ driverId: 'opcua', host: '127.0.0.1', port: junk.address().port });
+    assert.match((await orchestrator.runVerb(ses.id, 'read', {})).error, /did not answer as an OPC UA server/);
+    junk.close();
   });
   await test('opcua security rules classify endpoint security correctly', async () => {
     const { rules } = makeStack();
@@ -1610,7 +1661,7 @@ async function main() {
     await orchestrator.runVerb(ses.id, 'read', { area: 'holding', address: 0, count: 3 });
     const csv = toInventoryCsv(store.getSession(ses.id), store.listArtifacts(ses.id));
     const lines = csv.trim().split('\r\n');
-    assert.strictEqual(lines[0], 'artifact,verb,area,point,value,type');
+    assert.strictEqual(lines[0], 'artifact,verb,area,point,value,type,name');
     assert.ok(lines.some((l) => l.includes('holding:0') && l.includes(',1000,')));
     assert.strictEqual(lines.length, 4); // header + 3 registers
   });

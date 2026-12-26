@@ -32,7 +32,7 @@ export function ParamFields({ spec, value, onChange, onKeyDown }) {
   return (
     <>
       {Object.entries(spec).map(([name, def]) => (
-        <Field key={name} label={name.replace(/_/g, ' ')}>
+        <Field key={name} label={def.label || name.replace(/_/g, ' ')}>
           {def.type === 'enum' ? (
             <Select value={value[name] ?? def.default} onChange={(e) => onChange({ ...value, [name]: e.target.value })}>
               {def.options.map((o) => (
@@ -106,6 +106,7 @@ function ResultView({ verb, result }) {
   if (result.tree) {
     return (
       <div className="space-y-3">
+        {result.note && <p className="text-sm text-amber-300">{result.note}</p>}
         {result.tree.map((area, i) => (
           <div key={i} className="surface rounded-xl overflow-hidden">
             <div className="px-3 py-2 bg-gradient-to-b from-white/[0.05] to-transparent text-[11px] uppercase tracking-wider text-slate-400 border-b border-edge flex items-center gap-2">
@@ -119,8 +120,11 @@ function ResultView({ verb, result }) {
                 <tbody>
                   {area.points.map((p) => (
                     <tr key={p.ref} className="border-b border-edge/40 last:border-0 hover:bg-white/[0.02]">
-                      <td className="px-3 py-1.5 font-mono text-slate-400 w-40 truncate">{p.ref}</td>
-                      <td className="px-3 py-1.5 font-mono text-emerald-300 break-all">{String(p.value)}</td>
+                      <td className={`px-3 py-1.5 font-mono text-slate-400 ${p.name ? 'w-80' : 'w-40'}`}>
+                        {p.name && <div className="font-sans text-slate-200 break-words">{p.name}</div>}
+                        <div className={p.name ? 'text-xs text-slate-500 break-all' : 'truncate'}>{p.ref}</div>
+                      </td>
+                      <td className="px-3 py-1.5 font-mono text-emerald-300 [overflow-wrap:anywhere]">{String(p.value)}</td>
                       <td className="px-3 py-1.5 text-slate-500 text-xs text-right whitespace-nowrap">{p.type}</td>
                     </tr>
                   ))}
