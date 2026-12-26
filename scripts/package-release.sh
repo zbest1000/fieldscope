@@ -56,7 +56,7 @@ cat > "$STAGE/fieldscope.sh" <<'LAUNCH'
 # Start Fieldscope. Evidence persists in ./data unless FIELDSCOPE_DATA is set.
 DIR=$(cd "$(dirname "$0")" && pwd)
 export FIELDSCOPE_DATA="${FIELDSCOPE_DATA:-$DIR/data}"
-export PORT="${PORT:-5100}"
+export PORT="${PORT:-25100}"
 export NODE_ENV="${NODE_ENV:-production}"
 echo "Fieldscope on http://localhost:$PORT  (data: $FIELDSCOPE_DATA)"
 exec node "$DIR/server/index.js" "$@"
@@ -67,7 +67,7 @@ cat > "$STAGE/fieldscope.cmd" <<'LAUNCH'
 @echo off
 set DIR=%~dp0
 if not defined FIELDSCOPE_DATA set FIELDSCOPE_DATA=%DIR%data
-if not defined PORT set PORT=5100
+if not defined PORT set PORT=25100
 if not defined NODE_ENV set NODE_ENV=production
 echo Fieldscope on http://localhost:%PORT%  (data: %FIELDSCOPE_DATA%)
 node "%DIR%server\index.js" %*

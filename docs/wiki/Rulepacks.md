@@ -51,7 +51,7 @@ Use one operator per condition.
 Restart Fieldscope, or reload without restarting:
 
 ```bash
-curl -X POST http://localhost:5100/api/rulepacks/reload
+curl -X POST http://localhost:25100/api/rulepacks/reload
 ```
 
 A file that cannot be parsed is skipped and reported in the console. Upgrades may replace the supplied files, so keep a copy of your changes.

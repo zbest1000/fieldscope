@@ -25,7 +25,7 @@ If you try it on real equipment, please [report what happened](https://github.co
 
 ## In the application
 
-- There are no user accounts or access control. See [Security](Security.md).
+- There are no user accounts or logins. By default only the computer it runs on can connect; anyone who can reach it has full use of it. See [Security](Security.md).
 - The interface is English only.
 - The network adapter cannot be selected. Your operating system chooses the route.
 - The installer is not code-signed.

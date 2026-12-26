@@ -10,7 +10,7 @@ It runs on your own machine and works without an internet connection.
 ![Fieldscope reporting that a Modbus gateway is reachable but the device behind it is not responding](docs/images/diagnose.webp)
 
 > [!WARNING]
-> **Pre-release (0.1.0).** Every driver is tested against a simulator, but none has been validated on field hardware. Fieldscope has no login, so do not run it on a network you do not trust. See [limitations](docs/wiki/Limitations.md) and [security](docs/wiki/Security.md).
+> **Pre-release (0.1.0).** Every driver is tested against a simulator, but none has been validated on field hardware. Fieldscope has no login. It accepts connections from your own machine only by default; if you change that, anyone who can reach it can use it, including to write to devices. See [limitations](docs/wiki/Limitations.md) and [security](docs/wiki/Security.md).
 
 ## What it does
 
@@ -30,7 +30,7 @@ cd fieldscope
 docker compose --profile lab up --build
 ```
 
-Open <http://localhost:5100>, choose **Modbus TCP**, connect to host `simlab` on port `5021`, and run **Diagnose**. The [quick start](docs/wiki/Quick-Start.md) continues from there, and also covers running without Docker.
+Open <http://localhost:25100>, choose **Modbus TCP**, connect to host `simlab` on port `5021`, and run **Diagnose**. The [quick start](docs/wiki/Quick-Start.md) continues from there, and also covers running without Docker.
 
 ## Install
 

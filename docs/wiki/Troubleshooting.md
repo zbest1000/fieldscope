@@ -2,7 +2,11 @@
 
 ## Starting
 
-**The page does not load.** Check that the Fieldscope window is still open and shows no error. If another program uses port 5100, set `PORT` to a different number.
+**The page does not load.** Check that the Fieldscope window is still open and shows no error. If another program uses port 25100, set `PORT` to a different number.
+
+**It does not load from another computer.** Fieldscope accepts connections only from its own computer by default. Read [Security](Security.md) before you change `HOST`.
+
+**"host … is not allowed".** You opened Fieldscope by a name it does not know. Use `localhost` or the IP address, or add the name to `FIELDSCOPE_ALLOWED_HOSTS`.
 
 **`NODE_MODULE_VERSION` error.** Your Node.js version does not match the portable bundle, which needs 22.x. Install Node.js 22 or use the install bundle.
 

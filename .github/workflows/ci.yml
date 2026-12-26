@@ -47,14 +47,14 @@ jobs:
 
       - name: Smoke test — container serves API and client
         run: |
-          docker run -d --name fieldscope -p 5100:5100 fieldscope:ci
+          docker run -d --name fieldscope -p 25100:25100 fieldscope:ci
           for i in $(seq 1 30); do
-            if curl -sf http://localhost:5100/api/health > /dev/null; then break; fi
+            if curl -sf http://localhost:25100/api/health > /dev/null; then break; fi
             sleep 1
           done
-          curl -sf http://localhost:5100/api/health | tee /dev/stderr | grep -q '"ok":true'
-          curl -sf http://localhost:5100/api/drivers | grep -q 'modbus-tcp'
-          curl -sf -o /dev/null -w '%{http_code}' http://localhost:5100/ | grep -q 200
+          curl -sf http://localhost:25100/api/health | tee /dev/stderr | grep -q '"ok":true'
+          curl -sf http://localhost:25100/api/drivers | grep -q 'modbus-tcp'
+          curl -sf -o /dev/null -w '%{http_code}' http://localhost:25100/ | grep -q 200
           docker exec fieldscope ping -c 1 127.0.0.1   # the ICMP driver needs it
 
       - name: Build sim-lab image (full deps incl. the MQTT broker)

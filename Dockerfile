@@ -6,7 +6,7 @@
 # store on a /data volume.
 #
 #   docker build -t fieldscope .
-#   docker run -p 5100:5100 -v fieldscope-data:/data fieldscope
+#   docker run -p 127.0.0.1:25100:25100 -v fieldscope-data:/data fieldscope
 #
 # Note the container-vs-instrument tradeoff: TCP/UDP drivers (Modbus, EtherNet/IP,
 # MQTT, SNMP, DNS, TLS, TCP probe) work fully. The ICMP driver shells out to the
@@ -45,8 +45,11 @@ FROM node:22-bookworm-slim AS runtime
 LABEL org.opencontainers.image.source="https://github.com/zbest1000/fieldscope" \
       org.opencontainers.image.description="OT/IT diagnostics workbench" \
       org.opencontainers.image.licenses="MIT"
+# HOST: port mapping cannot reach a server on the container's own loopback. The
+# publish address (-p 127.0.0.1:…) decides who can connect.
 ENV NODE_ENV=production \
-    PORT=5100 \
+    HOST=0.0.0.0 \
+    PORT=25100 \
     FIELDSCOPE_DATA=/data
 WORKDIR /app
 
@@ -61,10 +64,10 @@ RUN groupadd -r fieldscope && useradd -r -g fieldscope fieldscope \
     && mkdir -p /data && chown -R fieldscope:fieldscope /data
 
 USER fieldscope
-EXPOSE 5100
+EXPOSE 25100
 VOLUME /data
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||5100)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||25100)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 CMD ["node", "server/index.js"]

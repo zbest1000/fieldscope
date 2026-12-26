@@ -8,11 +8,11 @@ You need Node.js 20 or later. CI and releases use Node.js 22.
 git clone https://github.com/zbest1000/fieldscope.git
 cd fieldscope
 npm run install:all
-npm run dev:server     # terminal 1: API on port 5100
+npm run dev:server     # terminal 1: API on port 25100
 npm run dev:client     # terminal 2: interface on port 3100
 ```
 
-Open `http://localhost:3100`. To run it as users do, use `npm start` and port 5100.
+Open `http://localhost:3100`. To run it as users do, use `npm start` and port 25100.
 
 ## Test
 

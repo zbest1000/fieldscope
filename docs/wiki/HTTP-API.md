@@ -2,12 +2,12 @@
 
 The interface uses this API, and so can your scripts. It has no authentication; see [Security](Security.md). It may change before version 1.0.
 
-The base address is `http://localhost:5100/api`. Requests and responses are JSON. Errors return status 400 or 404 with `{ "error": "message" }`.
+The base address is `http://localhost:25100/api`. Requests and responses are JSON. Errors return status 400, 403 or 404 with `{ "error": "message" }`. Status 403 means the request came from another website or used an unknown host name; see [Security](Security.md#other-websites).
 
 ## Example
 
 ```bash
-API=http://localhost:5100/api
+API=http://localhost:25100/api
 
 SESSION=$(curl -s $API/sessions -H 'Content-Type: application/json' \
   -d '{"driverId":"modbus-tcp","host":"127.0.0.1","port":5020}' | jq -r .id)
