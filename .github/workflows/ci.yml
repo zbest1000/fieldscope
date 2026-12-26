@@ -55,6 +55,7 @@ jobs:
           curl -sf http://localhost:5100/api/health | tee /dev/stderr | grep -q '"ok":true'
           curl -sf http://localhost:5100/api/drivers | grep -q 'modbus-tcp'
           curl -sf -o /dev/null -w '%{http_code}' http://localhost:5100/ | grep -q 200
+          docker exec fieldscope ping -c 1 127.0.0.1   # the ICMP driver needs it
 
       - name: Build sim-lab image (full deps incl. the MQTT broker)
         run: docker build --target simlab -t fieldscope-simlab:ci .

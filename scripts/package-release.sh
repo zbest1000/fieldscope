@@ -9,7 +9,7 @@
 #
 # The portable bundle carries the server's production node_modules already built
 # for the host platform (native better-sqlite3 included), so it runs on an
-# air-gapped box with only a Node runtime present — unpack and `./fieldscope.sh`,
+# air-gapped box with only the same major Node version present — unpack and `./fieldscope.sh`,
 # no install step, no network.
 #
 # Usage:  scripts/package-release.sh          (both bundles)
@@ -21,6 +21,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 VER="$(node -p "require('./package.json').version")"
+NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
 PLATFORM="$(node -p "process.platform + '-' + process.arch")"
 WHAT="${1:-all}"
 OUT="$ROOT/release"
@@ -92,7 +93,8 @@ echo Installing Fieldscope server dependencies (production only)...
 call npm ci --omit=dev
 echo Done. Start with fieldscope.cmd
 INST
-  tar -C "$OUT/.stage" -czf "$OUT/$NAME.tar.gz" "$NAME"
+  # Relative paths: GNU tar on Windows reads "D:/…" as a remote host.
+  (cd "$OUT" && tar -C .stage -czf "$NAME.tar.gz" "$NAME")
   rm -f "$STAGE/install.sh" "$STAGE/install.cmd"
   log "→ release/$NAME.tar.gz"
 fi
@@ -109,9 +111,11 @@ if [ "$WHAT" = "all" ] || [ "$WHAT" = "portable" ]; then
   cat > "$PSTAGE/PORTABLE.txt" <<TXT
 Fieldscope $VER — portable bundle for $PLATFORM.
 Dependencies (including the native SQLite module) are baked in for this platform.
-Run ./fieldscope.sh (or fieldscope.cmd on Windows). Requires only a Node.js >= 20 runtime.
+Run ./fieldscope.sh (or fieldscope.cmd on Windows). 
+Requires Node.js $NODE_MAJOR.x. The native module is built for that major version and
+will not load on another one.
 TXT
-  tar -C "$OUT/.stage-portable" -czf "$OUT/$NAME-portable-$PLATFORM.tar.gz" "$NAME"
+  (cd "$OUT" && tar -C .stage-portable -czf "$NAME-portable-$PLATFORM.tar.gz" "$NAME")
   log "→ release/$NAME-portable-$PLATFORM.tar.gz"
 fi
 
