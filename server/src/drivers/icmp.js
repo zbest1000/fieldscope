@@ -31,8 +31,14 @@ export const manifest = {
 function ping(host, count) {
   const isWin = os.platform() === 'win32';
   const args = isWin ? ['-n', String(count), host] : ['-c', String(count), '-w', '5', host];
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile('ping', args, { timeout: 15000 }, (err, stdout, stderr) => {
+      // A missing binary says nothing about the target. Fail loudly instead of
+      // letting it read as "host unreachable".
+      if (err && err.code === 'ENOENT') {
+        reject(new Error('the system "ping" command is not installed, so ICMP checks cannot run'));
+        return;
+      }
       resolve({ stdout: stdout || '', stderr: stderr || '', failed: !!err });
     });
   });
