@@ -11,3 +11,4 @@ docker-compose.yml
 .github
 docs
 *.md
+site

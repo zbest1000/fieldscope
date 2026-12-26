@@ -102,7 +102,7 @@ export default function Workspace() {
 
 function TabContent({ driver, tab }) {
   if (tab === 'raw') return <RawPanel />;
-  if (tab === 'diagnose') return <DiagnosePanel />;
+  if (tab === 'diagnose') return <DiagnosePanel driver={driver} />;
   if (tab === 'monitor') return <MonitorPanel driver={driver} />;
   if (tab === 'write') return <WritePanel driver={driver} />;
   if (GENERIC.includes(tab)) return <GenericVerb driver={driver} verb={tab} />;

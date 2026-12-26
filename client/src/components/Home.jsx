@@ -26,10 +26,8 @@ export default function Home({ setView }) {
         <div className="pointer-events-none absolute -top-16 right-10 h-40 w-80 rounded-full bg-sky-500/[0.05] blur-3xl" />
         <h1 className="relative text-[1.75rem] font-semibold text-slate-50 tracking-tight">Fieldscope</h1>
         <p className="text-sm text-slate-400 max-w-2xl mt-2 leading-relaxed">
-          A read-only, evidence-first diagnostics workbench. Every probe, poll, and browse is captured as an artifact
-          with raw bytes, a decode, and a plain-English verdict — then replayed, diffed, and exported. One workbench
-          spanning IT, industrial, utility, and IIoT behind a single driver contract; writes are double-gated and every
-          action is audited.
+          Check industrial and IT devices over the network, find out what is wrong, and keep the evidence. Sessions
+          are read-only until you arm them, and every write is confirmed and logged.
         </p>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 max-w-3xl">

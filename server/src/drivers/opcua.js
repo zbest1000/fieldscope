@@ -31,6 +31,8 @@ export const manifest = {
     connect: { endpoint_url: { type: 'string' } },
     identify: { endpoint_url: { type: 'string' } },
     browse: { endpoint_url: { type: 'string' }, timeout: { type: 'number', min: 500, max: 30000 } },
+    monitor: { endpoint_url: { type: 'string' } },
+    diagnose: { endpoint_url: { type: 'string' } },
   },
 };
 

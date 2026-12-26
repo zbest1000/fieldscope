@@ -1498,6 +1498,20 @@ async function main() {
       child.kill();
     }
   });
+  await test('diagnose exposes the addressing and credentials it needs', () => {
+    // The UI can only send what the manifest declares. Without these, a device
+    // on a non-default address gets a false fault verdict.
+    const { registry } = makeStack();
+    const need = {
+      s7comm: ['rack', 'slot'], dnp3: ['source', 'destination'], mqtt: ['username', 'password'],
+      snmp: ['community'], iec104: ['common_address'], opcua: ['endpoint_url'], sparkplug: ['username', 'password'],
+    };
+    for (const [id, keys] of Object.entries(need)) {
+      for (const verb of ['monitor', 'diagnose']) {
+        for (const k of keys) assert.ok(registry.manifest(id).params[verb]?.[k], `${id}.${verb} is missing "${k}"`);
+      }
+    }
+  });
   await test('a missing ping binary is an error, not a host-unreachable verdict', async () => {
     const { orchestrator } = makeStack();
     const ses = orchestrator.openSession({ driverId: 'icmp', host: '127.0.0.1' });
