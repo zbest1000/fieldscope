@@ -1,11 +1,14 @@
-// Read-only OPC UA binary client: UACP + SecureConversation (SecurityPolicy
-// None) + the Session, View and Attribute services needed to list and read
+// Read-only OPC UA binary client: UACP + SecureConversation (with or
+// without encryption) + the Session, View and Attribute services needed to list and read
 // variables. It has no Write or Call service.
 
 import crypto from 'node:crypto';
 import { tcpConnect, tcpRequest } from '../transport/transport.js';
+import {
+  POLICY, POLICIES, policyName, publicKeyOf, leafCertificate, thumbprint,
+  encrypt, sign, verify, sealOpen, unsealOpen, deriveKeys, seal, unseal,
+} from './opcua-security.js';
 
-export const POLICY = 'http://opcfoundation.org/UA/SecurityPolicy#';
 const MAX_MESSAGE = 16 * 1024 * 1024;
 
 const STATUS = {
@@ -20,7 +23,13 @@ const STATUS = {
   0x800d0000: 'Bad_ServerNotConnected',
   0x800e0000: 'Bad_ServerHalted',
   0x80100000: 'Bad_TooManyOperations',
+  0x80120000: 'Bad_CertificateInvalid',
   0x80130000: 'Bad_SecurityChecksFailed',
+  0x80140000: 'Bad_CertificateTimeInvalid',
+  0x80160000: 'Bad_CertificateHostNameInvalid',
+  0x80170000: 'Bad_CertificateUriInvalid',
+  0x80180000: 'Bad_CertificateUseNotAllowed',
+  0x801a0000: 'Bad_CertificateUntrusted',
   0x801f0000: 'Bad_UserAccessDenied',
   0x80200000: 'Bad_IdentityTokenInvalid',
   0x80210000: 'Bad_IdentityTokenRejected',
@@ -46,6 +55,7 @@ const STATUS = {
   0x808c0000: 'Bad_SensorFailure',
   0x808d0000: 'Bad_OutOfService',
   0x80b90000: 'Bad_ResponseTooLarge',
+  0x810d0000: 'Bad_CertificateChainIncomplete',
   0x80be0000: 'Bad_ProtocolVersionUnsupported',
 };
 
@@ -73,6 +83,7 @@ export const array = (items) => Buffer.concat([i32(items.length), ...items]);
 export const typeId = (id) => Buffer.concat([u8(1), u8(0), u16(id)]);
 const NULL_NODE = Buffer.from([0, 0]);
 const NULL_EXTENSION = Buffer.from([0, 0, 0]);
+const NO_SIGNATURE = Buffer.concat([str(null), bytes(null)]);
 
 // GUID text → the mixed-endian layout OPC UA uses.
 function guidBytes(text) {
@@ -267,7 +278,7 @@ function errorFrom(buf) {
 }
 
 // Joins the chunks of a MSG response, without their headers.
-function messageBody(buf) {
+function messageBody(buf, keys) {
   const parts = [];
   for (let o = 0; o < buf.length;) {
     const r = new Reader(buf, o);
@@ -276,10 +287,11 @@ function messageBody(buf) {
     const size = r.u32();
     if (type === 'ERR') throw errorFrom(buf.subarray(o));
     if (type !== 'MSG' || size < 24) throw new UaError('the server sent an unexpected message');
-    if (chunk === 0x41) throw errorFrom(buf.subarray(o + 16)); // A: aborted
-    r.take(16); // channel, token, sequence number, request ID
-    parts.push(r.take(size - 24));
-    o = r.o;
+    const message = new Reader(buf, o).take(size);
+    const plain = keys ? unseal({ message, offset: 16, keys: keys.receive, encrypted: keys.encrypted }) : message.subarray(16);
+    if (chunk === 0x41) throw errorFrom(plain); // A: aborted
+    parts.push(plain.subarray(8)); // after the sequence number and request ID
+    o += size;
   }
   return Buffer.concat(parts);
 }
@@ -303,7 +315,7 @@ function readEndpoint(r) {
   ep.server_name = r.localizedText();
   r.u32(); r.str(); r.str(); // application type, gateway, discovery profile
   r.array((x) => x.str()); // discovery URLs
-  r.bytes(); // server certificate
+  ep.certificate = r.bytes();
   ep.security_mode = SECURITY_MODES[r.u32()] || 'Invalid';
   ep.security_policy = r.str();
   ep.user_tokens = r.array((x) => {
@@ -316,75 +328,137 @@ function readEndpoint(r) {
   return ep;
 }
 
-// ---- password encryption (Part 4, 7.36.2) -------------------------------------
-const OAEP = {
-  Basic256: 'sha1', Basic256Sha256: 'sha1', Aes128_Sha256_RsaOaep: 'sha1', Aes256_Sha256_RsaPss: 'sha256',
-};
-
-function firstCertificate(der) {
-  // The field may hold a chain; X.509 length is in the DER header.
-  if (der?.length > 4 && der[0] === 0x30 && der[1] === 0x82) return der.subarray(0, 4 + der.readUInt16BE(2));
-  return der;
-}
-
+// ---- passwords (Part 4, 7.36.2) -------------------------------------------------
 function encryptPassword(password, policyUri, certificate, nonce) {
-  const hash = OAEP[policyUri?.slice(POLICY.length)];
-  if (!hash || !certificate) {
+  const policy = POLICIES[policyName(policyUri)];
+  if (!policy || !certificate) {
     throw new UaError('this server only accepts the password in a form Fieldscope will not send, because others on the network could read it', { kind: 'login' });
   }
-  const key = new crypto.X509Certificate(firstCertificate(certificate)).publicKey;
   const secret = Buffer.concat([Buffer.from(password, 'utf8'), nonce || Buffer.alloc(0)]);
-  const plain = Buffer.concat([u32(secret.length), secret]);
-  const step = key.asymmetricKeyDetails.modulusLength / 8 - (hash === 'sha256' ? 66 : 42);
-  const out = [];
-  for (let i = 0; i < plain.length; i += step) {
-    out.push(crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: hash }, plain.subarray(i, i + step)));
-  }
-  return {
-    data: Buffer.concat(out),
-    algorithm: hash === 'sha256' ? 'http://opcfoundation.org/UA/security/rsa-oaep-sha2-256' : 'http://www.w3.org/2001/04/xmlenc#rsa-oaep',
-  };
+  return { data: encrypt(policy, Buffer.concat([u32(secret.length), secret]), publicKeyOf(certificate)), algorithm: policy.encryptionUri };
 }
+
+// ---- choosing an endpoint -----------------------------------------------------
+const MODES = { None: 1, Sign: 2, SignAndEncrypt: 3 };
+
+function chooseEndpoint(endpoints, security, username) {
+  const open = endpoints.find((e) => e.security_mode === 'None');
+  // Without encryption, a password is only safe if its token has a policy.
+  const exposed = username && !open?.user_tokens.some((t) => t.kind === 'user name' && POLICIES[policyName(t.security_policy)]);
+  const secured = endpoints
+    .filter((e) => MODES[e.security_mode] > 1 && POLICIES[policyName(e.security_policy)] && e.certificate)
+    .sort((a, b) => MODES[b.security_mode] - MODES[a.security_mode] || b.security_level - a.security_level);
+  const choice = security === 'none' ? open : security === 'encrypted' ? secured[0] : exposed ? secured[0] || open : open || secured[0];
+  if (choice) return choice;
+  const offered = [...new Set(endpoints.map((e) => `${policyName(e.security_policy)} (${e.security_mode})`))].join(', ') || 'nothing';
+  const wanted = security === 'none' ? 'an unencrypted connection' : security === 'encrypted' ? 'an encryption method Fieldscope supports' : 'a connection type Fieldscope supports';
+  throw new UaError(`this server does not offer ${wanted}. It offers: ${offered}`, { kind: 'security' });
+}
+
+// Ways a server says that it does not accept the client's certificate.
+const DISTRUST = new Set([0x80120000, 0x80130000, 0x80140000, 0x80160000, 0x80170000, 0x80180000, 0x801a0000, 0x810d0000]);
 
 // ---- client -------------------------------------------------------------------
 export class UaClient {
-  constructor({ host, port, endpointUrl, timeout = 5000 }) {
-    Object.assign(this, { host, port, endpointUrl, timeout });
-    this.seq = 0;
-    this.authToken = NULL_NODE;
+  // `identity` returns Fieldscope's certificate; it is only called for an
+  // encrypted connection. A fixed URL is used exactly as given.
+  constructor({ host, port, endpointUrl, timeout = 5000, security = 'automatic', identity }) {
+    Object.assign(this, { host, port, timeout, security, identity });
+    this.fixedUrl = !!endpointUrl;
+    this.endpointUrl = endpointUrl || `opc.tcp://${host}:${port}`;
     this.last = null; // the latest exchange, for the Raw tab
   }
 
   async exchange(request) {
-    const { data, rttMs } = await tcpRequest(this.socket, request, { timeout: this.timeout, isComplete: messageComplete });
-    this.last = { tx: request.toString('hex'), rx: data.toString('hex') };
-    this.rttMs = rttMs;
-    return data;
+    let onClose;
+    const closed = new Promise((_, reject) => {
+      onClose = () => reject(new UaError('the server closed the connection', { kind: 'closed' }));
+      this.socket.once('close', onClose);
+    });
+    try {
+      const { data, rttMs } = await Promise.race([
+        tcpRequest(this.socket, request, { timeout: this.timeout, isComplete: messageComplete }), closed,
+      ]);
+      this.last = { tx: request.toString('hex'), rx: data.toString('hex') };
+      this.rttMs = rttMs;
+      return data;
+    } finally {
+      this.socket.off('close', onClose);
+    }
   }
 
-  // Hello + OpenSecureChannel with SecurityPolicy None.
-  async open() {
+  // Hello + OpenSecureChannel, encrypted when `endpoint` asks for it.
+  async open(endpoint = null) {
+    Object.assign(this, { seq: 0, authToken: NULL_NODE, keys: null, endpoint });
+    const secure = endpoint && endpoint.security_mode !== 'None';
+    if (secure) this.own = await this.identity();
     ({ socket: this.socket } = await tcpConnect(this.host, this.port, this.timeout));
     this.socket.on('error', () => {}); // a late reset must not crash the process
     const ack = await this.exchange(buildHello(this.endpointUrl));
     const kind = ack.toString('latin1', 0, 3);
     if (kind === 'ERR') throw Object.assign(errorFrom(ack), { stage: 'hello' });
     if (kind !== 'ACK') throw new UaError('the port did not answer as an OPC UA server', { kind: 'not-opcua' });
+
     const seq = ++this.seq;
-    const opn = await this.exchange(frame('OPN', Buffer.concat([
-      u32(0), str(`${POLICY}None`), bytes(null), bytes(null), u32(seq), u32(seq), typeId(446),
-      this.requestHeader(seq), u32(0), u32(0), u32(1), bytes(null), u32(600000),
-    ])));
-    if (opn.toString('latin1', 0, 3) === 'ERR') throw Object.assign(errorFrom(opn), { stage: 'channel' });
-    const r = new Reader(opn, 12);
-    r.str(); r.bytes(); r.bytes(); r.take(8);
+    const nonce = secure ? crypto.randomBytes(32) : null;
+    const plain = Buffer.concat([
+      u32(seq), u32(seq), typeId(446), this.requestHeader(seq),
+      u32(0), u32(0), u32(secure ? MODES[endpoint.security_mode] : 1), bytes(nonce), u32(600000),
+    ]);
+    const policyUri = secure ? endpoint.security_policy : `${POLICY}None`;
+    const request = secure
+      ? sealOpen({ policyUri, plain, certificate: this.own.certificate, privateKey: this.own.privateKey, peerCertificate: endpoint.certificate })
+      : frame('OPN', Buffer.concat([u32(0), str(policyUri), bytes(null), bytes(null), plain]));
+    let opn;
+    try {
+      opn = await this.exchange(request);
+      if (opn.toString('latin1', 0, 3) === 'ERR') throw errorFrom(opn);
+    } catch (err) {
+      throw secure ? this.explainDistrust(err, true) : Object.assign(err, { stage: 'channel' });
+    }
+
+    let r = new Reader(opn, 12);
+    if (r.str() !== policyUri) throw new UaError('the server answered with a different encryption method');
+    const peer = r.bytes();
+    r.bytes();
+    if (secure) {
+      if (!peer || !leafCertificate(peer).equals(leafCertificate(endpoint.certificate))) {
+        throw new UaError('the server answered with a different certificate than it announced');
+      }
+      r = new Reader(this.secured(() => unsealOpen({ policyUri, message: opn, offset: r.o, privateKey: this.own.privateKey, peerCertificate: peer })));
+    }
+    r.take(8);
     r.nodeId();
     const status = readResponseHeader(r);
-    if (status) throw Object.assign(new UaError(statusText(status), { status }), { stage: 'channel' });
+    if (status) {
+      const err = new UaError(statusText(status), { status });
+      throw secure ? this.explainDistrust(err) : Object.assign(err, { stage: 'channel' });
+    }
     r.u32();
     this.channel = r.u32();
     this.token = r.u32();
+    r.dateTime(); r.u32();
+    const serverNonce = r.bytes();
+    if (secure) {
+      if (serverNonce?.length !== 32) throw new UaError('the server sent an invalid key');
+      this.keys = {
+        send: deriveKeys(policyUri, nonce, serverNonce),
+        receive: deriveKeys(policyUri, serverNonce, nonce),
+        encrypted: endpoint.security_mode === 'SignAndEncrypt',
+      };
+    }
     return this;
+  }
+
+  secured(work) {
+    try { return work(); } catch (err) { throw err instanceof UaError ? err : new UaError(err.message); }
+  }
+
+  // Servers often just hang up on a certificate they do not know.
+  explainDistrust(err, opening = false) {
+    if (!DISTRUST.has(err.status) && !(opening && err.kind === 'closed')) return err;
+    const why = err.kind === 'closed' ? 'it closed the connection' : err.message;
+    return new UaError(`the server does not trust Fieldscope's certificate yet (${why}). On the server, trust "${this.own.name}" with thumbprint ${this.own.thumbprint}, then try again`, { status: err.status, kind: 'trust' });
   }
 
   requestHeader(handle) {
@@ -396,10 +470,13 @@ export class UaClient {
 
   async call(service, body) {
     const seq = ++this.seq;
-    const message = frame('MSG', Buffer.concat([
-      u32(this.channel), u32(this.token), u32(seq), u32(seq), typeId(service), this.requestHeader(seq), body,
-    ]));
-    const r = new Reader(messageBody(await this.exchange(message)));
+    const head = Buffer.concat([u32(this.channel), u32(this.token)]);
+    const plain = Buffer.concat([u32(seq), u32(seq), typeId(service), this.requestHeader(seq), body]);
+    const message = this.keys
+      ? seal({ type: 'MSGF', head, plain, keys: this.keys.send, encrypted: this.keys.encrypted })
+      : frame('MSG', Buffer.concat([head, plain]));
+    const answer = await this.exchange(message);
+    const r = new Reader(this.secured(() => messageBody(answer, this.keys)));
     const type = r.nodeId();
     const status = readResponseHeader(r);
     // 397 is ServiceFault, which has no body to read.
@@ -412,11 +489,33 @@ export class UaClient {
     return r.array(readEndpoint);
   }
 
-  // Signs in anonymously, or with a user name when one is given.
-  async login({ username, password } = {}) {
-    let r = await this.call(461, Buffer.concat([
-      str('urn:fieldscope'), str('urn:fieldscope'), u8(2), str('Fieldscope'), u32(1), str(null), str(null), i32(-1),
-      str(null), str(this.endpointUrl), str('Fieldscope'), bytes(crypto.randomBytes(32)), bytes(null), f64(60000), u32(0),
+  // Finds a suitable endpoint, connects to it and signs in: anonymously, or
+  // with a user name when one is given.
+  async signIn({ username, password } = {}) {
+    await this.open();
+    const endpoint = chooseEndpoint(await this.getEndpoints(), this.security, username);
+    // Keep the address the user reached, but use the path the server announced.
+    const announced = /^opc\.tcp:\/\/[^/]+(\/.*)$/.exec(endpoint.endpoint_url || '')?.[1];
+    if (!this.fixedUrl && announced) this.endpointUrl += announced;
+    if (endpoint.security_mode !== 'None') {
+      this.socket.destroy();
+      await this.open(endpoint);
+    }
+    this.endpoint = endpoint;
+    try {
+      await this.createSession(endpoint, { username, password });
+    } catch (err) {
+      throw this.keys ? this.explainDistrust(err) : err;
+    }
+  }
+
+  async createSession(endpoint, { username, password }) {
+    const uri = this.own?.uri || 'urn:fieldscope';
+    const clientNonce = crypto.randomBytes(32);
+    const ownCertificate = this.keys ? this.own.certificate : null;
+    const r = await this.call(461, Buffer.concat([
+      str(uri), str('urn:fieldscope'), u8(2), str('Fieldscope'), u32(1), str(null), str(null), i32(-1),
+      str(null), str(this.endpointUrl), str('Fieldscope'), bytes(clientNonce), bytes(ownCertificate), f64(60000), u32(0),
     ]));
     r.nodeId();
     const start = r.o;
@@ -425,35 +524,58 @@ export class UaClient {
     this.session = true;
     r.f64();
     const nonce = r.bytes();
-    const certificate = r.bytes();
-    const open = r.array(readEndpoint).filter((e) => e.security_mode === 'None');
-    if (!open.length) {
-      throw new UaError('this server only accepts encrypted connections, which Fieldscope does not support', { kind: 'security' });
+    const certificate = r.bytes() || endpoint.certificate;
+    r.array(readEndpoint);
+    r.array((x) => { x.bytes(); x.bytes(); });
+    r.str();
+    const signature = r.bytes();
+
+    let clientSignature = NO_SIGNATURE;
+    if (this.keys) {
+      const policy = POLICIES[policyName(endpoint.security_policy)];
+      // Proves that the server holds the key for the certificate it showed.
+      const proven = leafCertificate(certificate).equals(leafCertificate(endpoint.certificate)) && signature
+        && verify(policy, Buffer.concat([ownCertificate, clientNonce]), publicKeyOf(certificate), signature);
+      if (!proven) throw new UaError('the server could not prove that its certificate is its own');
+      clientSignature = Buffer.concat([str(policy.signatureUri), bytes(sign(policy, Buffer.concat([certificate, nonce || Buffer.alloc(0)]), this.own.privateKey))]);
     }
-    const tokens = open.flatMap((e) => e.user_tokens);
+
+    // Prefer a policy that lets the password be encrypted. A token without its
+    // own policy uses the one of the connection.
     const wanted = username ? 'user name' : 'anonymous';
-    // Prefer a policy that lets the password be encrypted.
-    const usable = tokens.filter((t) => t.kind === wanted);
-    const policy = usable.find((t) => OAEP[t.security_policy?.slice(POLICY.length)]) || usable[0];
-    if (!policy) {
+    const usable = endpoint.user_tokens
+      .filter((t) => t.kind === wanted)
+      .map((t) => ({ ...t, security_policy: t.security_policy || endpoint.security_policy }));
+    const token = usable.find((t) => POLICIES[policyName(t.security_policy)]) || usable[0];
+    if (!token) {
       throw new UaError(username ? 'this server does not accept a user name' : 'this server requires a user name and password', { kind: 'login' });
     }
     let identity;
     if (username) {
-      const enc = encryptPassword(password || '', policy.security_policy, certificate, nonce);
-      identity = Buffer.concat([typeId(324), u8(1), bytes(Buffer.concat([str(policy.policy_id), str(username), bytes(enc.data), str(enc.algorithm)]))]);
+      const enc = encryptPassword(password || '', token.security_policy, certificate, nonce);
+      identity = Buffer.concat([typeId(324), u8(1), bytes(Buffer.concat([str(token.policy_id), str(username), bytes(enc.data), str(enc.algorithm)]))]);
     } else {
-      identity = Buffer.concat([typeId(321), u8(1), bytes(str(policy.policy_id))]);
+      identity = Buffer.concat([typeId(321), u8(1), bytes(str(token.policy_id))]);
     }
-    const noSignature = Buffer.concat([str(null), bytes(null)]);
     try {
-      r = await this.call(467, Buffer.concat([noSignature, i32(-1), i32(-1), identity, noSignature]));
+      await this.call(467, Buffer.concat([clientSignature, i32(-1), i32(-1), identity, NO_SIGNATURE]));
     } catch (err) {
       if ([0x801f0000, 0x80200000, 0x80210000].includes(err.status)) {
         throw new UaError(`the server refused the sign-in (${err.message})`, { status: err.status, kind: 'login' });
       }
       throw err;
     }
+  }
+
+  // How the connection is protected, and who is on the other end.
+  describeSecurity() {
+    if (!this.keys) return { text: 'not encrypted', expired: false };
+    const cert = new crypto.X509Certificate(leafCertificate(this.endpoint.certificate));
+    const until = new Date(cert.validTo);
+    return {
+      text: `${this.keys.encrypted ? 'encrypted' : 'signed but not encrypted'} with ${policyName(this.endpoint.security_policy)}. Server certificate ${thumbprint(cert.raw)}, valid until ${until.toISOString().slice(0, 10)}`,
+      expired: until < new Date(),
+    };
   }
 
   // Child objects and variables of each node.

@@ -111,10 +111,22 @@ Shows edge nodes, their birth and death state, and metric values. **Diagnose** d
 ### OPC UA
 **Browse** lists the endpoints with their security modes, policies and sign-in types, and warns about unsecured ones. **Read** lists variables with their current values. Leave the node ID blank to search the whole server, or enter one such as `ns=2;s=Boiler.Temperature` to read a variable or everything below an object. **Diagnose** also checks that you can sign in.
 
-- Reading needs an endpoint with security mode `None`. Encrypted connections and certificate sign-in are not supported.
-- Sign-in is anonymous unless you enter a user name. The password is encrypted, but Fieldscope does not verify the server's certificate. If a server only accepts a readable password, Fieldscope does not send it.
+- **Security** is in the target bar. *Automatic* uses an unencrypted endpoint when there is one that keeps your password safe, and otherwise the strongest encrypted one. *None* and *encrypted* force the choice.
+- Supported encryption is Basic256Sha256, Aes128_Sha256_RsaOaep and Aes256_Sha256_RsaPss. Older methods are left out because they are no longer safe.
+- Sign-in is anonymous unless you enter a user name. If a server only accepts a readable password, Fieldscope does not send it. Certificate sign-in is not supported.
+- Fieldscope does not check the server's certificate against a trusted list. **Read** shows its thumbprint so that you can compare it.
 - A read stops at **max points** (200 by default) and says so. The server's own diagnostics are left out; enter `i=2253` to see them.
 - Structures are shown by type only. Monitor charts response time, not values.
+
+#### Letting Fieldscope connect with encryption
+
+An OPC UA server only accepts encrypted connections from programs it trusts, so the first attempt normally fails. You do this once for each server:
+
+1. Run **Read**. The error shows the name and thumbprint of Fieldscope's certificate.
+2. On the server, find that certificate among the rejected ones and mark it as trusted. If the server has no such list, use **Download Fieldscope's certificate** and import the file.
+3. Run **Read** again. Some servers need a restart first.
+
+The certificate is created on first use and lasts ten years. It is stored with its private key in `opcua-client.pem`, in the same folder as your [evidence](Installation.md#settings). Keep that file private. If you delete it, every server has to trust the new one.
 
 ### CoAP
 Discovers resources, reads them and explains error responses. DTLS is not supported.

@@ -121,18 +121,32 @@ rules:
         - "Enter the user name and password beside the host, then reconnect"
         - "Check on the server that the account is enabled and may sign in"
 
-  - id: encryption-required
+  - id: certificate-not-trusted
+    when:
+      session.problem: trust
+    verdict:
+      severity: warn
+      title: "The server does not trust Fieldscope yet"
+      detail: >
+        The server is running, but it accepts encrypted connections only from
+        programs whose certificate it trusts. This is normal the first time.
+      next_steps:
+        - "Note the name and thumbprint of Fieldscope's certificate, which Read shows with the error"
+        - "On the server, move that certificate from rejected to trusted, or import the file that Read lets you download"
+        - "Try again. Some servers need a restart first"
+
+  - id: no-usable-endpoint
     when:
       session.problem: security
     verdict:
-      severity: info
-      title: "The server only accepts encrypted connections"
+      severity: warn
+      title: "No endpoint matches the security setting"
       detail: >
-        The server is running and has no endpoint without security, which is the
-        safer setup. Fieldscope can check its endpoints, but cannot read values
-        because it does not support encrypted OPC UA connections.
+        The server is running, but it does not offer the kind of connection you
+        chose, or only offers old encryption that is no longer considered safe.
       next_steps:
-        - "Use a client that supports certificates to read values"
+        - "Run Browse to see which endpoints the server offers"
+        - "Set security to automatic beside the host, then reconnect"
 
   - id: session-failed
     when:
@@ -142,8 +156,7 @@ rules:
       title: "The server answers, but a session could not be opened"
       detail: >
         The first contact worked and a later step failed. Common causes are a
-        server with no free sessions, one that is still starting, or one that
-        refuses connections without encryption.
+        server with no free sessions or one that is still starting.
       next_steps:
         - "Run Browse to see which endpoints the server offers"
         - "Close unused clients in case the session limit is reached"
