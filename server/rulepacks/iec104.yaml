@@ -20,7 +20,6 @@ rules:
     when:
       transport.tcp_connect: success
       startdt.confirmed: false
-      timeout: true
     verdict:
       severity: warn
       title: "TCP open but STARTDT not confirmed"

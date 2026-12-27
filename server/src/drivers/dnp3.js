@@ -11,7 +11,7 @@
 //     its DNP3 link address — a wrong link/master address is a classic fault.
 //   - Class 0 READ (application): pulls the IIN flags for the health verdict.
 
-import { tcpConnect, tcpRequest } from '../transport/transport.js';
+import { tcpConnect, tcpRequest, failureFacts, wrongProtocol } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 
 export const manifest = {
@@ -98,6 +98,13 @@ function frameComplete(buf) {
   const userLen = Math.max(0, buf[2] - 5);
   const blocks = Math.ceil(userLen / 16);
   return buf.length >= 10 + userLen + blocks * 2;
+}
+
+// Start bytes and header checksum identify a DNP3 frame.
+function notDnp3(buf) {
+  if (buf[0] !== 0x05 || (buf.length > 1 && buf[1] !== 0x64)) return 'it does not start like a DNP3 frame';
+  if (buf.length >= 10 && dnp3Crc(buf.subarray(0, 8)) !== buf.readUInt16LE(8)) return 'the DNP3 header checksum is wrong';
+  return null;
 }
 
 function parseFrame(buf) {
@@ -248,7 +255,7 @@ function parseAppResponse(userData) {
 async function transact(host, port, frame, timeout) {
   const { socket, connectMs } = await tcpConnect(host, port, timeout);
   try {
-    const { data, rttMs } = await tcpRequest(socket, frame, { timeout, isComplete: frameComplete });
+    const { data, rttMs } = await tcpRequest(socket, frame, { timeout, isComplete: frameComplete, invalid: notDnp3 });
     return { response: data, connectMs, rttMs };
   } finally {
     socket.destroy();
@@ -312,7 +319,9 @@ async function class0(ctx, timeout) {
   const frame = buildFrame(0xc4, dest, src, buildClass0Read());
   const { response, rttMs } = await transact(ctx.host, ctx.port || 20000, frame, timeout);
   const parsed = parseFrame(response);
-  const app = parsed.error ? null : parseAppResponse(parsed.user_data);
+  if (!parsed.crc_ok) throw wrongProtocol('a DNP3 checksum is wrong');
+  const reply = parseAppResponse(parsed.user_data);
+  const app = reply.is_response ? reply : null;
   return { request: frame, response, parsed, app, rttMs };
 }
 
@@ -327,11 +336,9 @@ function iinFacts(app, rttMs) {
 }
 
 function errorFacts(err) {
-  const timeout = err.code === 'ETIMEDOUT';
   return {
-    transport: { tcp_connect: timeout ? 'success' : 'fail', error: err.code || err.message },
+    ...failureFacts(err),
     application: { received: false },
-    timeout,
   };
 }
 

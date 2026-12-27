@@ -29,11 +29,11 @@ export function tcpConnect(host, port, timeout = DEFAULT_TIMEOUT) {
     });
     socket.once('timeout', () => {
       socket.destroy();
-      done(reject, tagged('ETIMEDOUT', `TCP connect timed out after ${timeout}ms`));
+      done(reject, notConnected(tagged('ETIMEDOUT', `TCP connect timed out after ${timeout}ms`)));
     });
     socket.once('error', (err) => {
       socket.destroy();
-      done(reject, err);
+      done(reject, notConnected(err));
     });
     socket.connect(port, host);
   });
@@ -41,8 +41,9 @@ export function tcpConnect(host, port, timeout = DEFAULT_TIMEOUT) {
 
 // Send a request buffer on an already-open socket and collect the response until
 // `isComplete(buffer)` is satisfied or the timeout fires. Returns the response
-// bytes plus round-trip time.
-export function tcpRequest(socket, request, { timeout = DEFAULT_TIMEOUT, isComplete } = {}) {
+// bytes plus round-trip time. `invalid(buffer)` returns a reason as soon as the
+// bytes cannot be a reply in the expected protocol.
+export function tcpRequest(socket, request, { timeout = DEFAULT_TIMEOUT, isComplete, invalid } = {}) {
   return new Promise((resolve, reject) => {
     const started = process.hrtime.bigint();
     const chunks = [];
@@ -51,6 +52,7 @@ export function tcpRequest(socket, request, { timeout = DEFAULT_TIMEOUT, isCompl
       clearTimeout(timer);
       socket.removeListener('data', onData);
       socket.removeListener('error', onError);
+      socket.removeListener('close', onClose);
     };
     const finish = (fn, arg) => {
       if (settled) return;
@@ -61,12 +63,15 @@ export function tcpRequest(socket, request, { timeout = DEFAULT_TIMEOUT, isCompl
     const onData = (chunk) => {
       chunks.push(chunk);
       const buf = Buffer.concat(chunks);
-      if (!isComplete || isComplete(buf)) {
+      const reason = invalid?.(buf);
+      if (reason) finish(reject, wrongProtocol(reason));
+      else if (!isComplete || isComplete(buf)) {
         const rttMs = Number(process.hrtime.bigint() - started) / 1e6;
         finish(resolve, { data: buf, rttMs });
       }
     };
     const onError = (err) => finish(reject, err);
+    const onClose = () => finish(reject, tagged('CONNECTION_CLOSED', 'the device closed the connection before a complete reply'));
     const timer = setTimeout(() => {
       const buf = Buffer.concat(chunks);
       if (buf.length) {
@@ -78,12 +83,13 @@ export function tcpRequest(socket, request, { timeout = DEFAULT_TIMEOUT, isCompl
     }, timeout);
     socket.on('data', onData);
     socket.once('error', onError);
+    socket.once('close', onClose);
     socket.write(request);
   });
 }
 
-// One-shot UDP request/response.
-export function udpRequest(host, port, request, { timeout = DEFAULT_TIMEOUT } = {}) {
+// One-shot UDP request/response. `invalid` works as in tcpRequest.
+export function udpRequest(host, port, request, { timeout = DEFAULT_TIMEOUT, invalid } = {}) {
   return new Promise((resolve, reject) => {
     const started = process.hrtime.bigint();
     const socket = dgram.createSocket(net.isIPv6(host) ? 'udp6' : 'udp4');
@@ -101,7 +107,9 @@ export function udpRequest(host, port, request, { timeout = DEFAULT_TIMEOUT } = 
     );
     socket.once('message', (msg) => {
       const rttMs = Number(process.hrtime.bigint() - started) / 1e6;
-      finish(resolve, { data: msg, rttMs });
+      const reason = invalid?.(msg);
+      if (reason) finish(reject, wrongProtocol(reason));
+      else finish(resolve, { data: msg, rttMs });
     });
     socket.once('error', (err) => finish(reject, err));
     socket.send(request, port, host, (err) => {
@@ -138,6 +146,35 @@ export function tlsInspect(host, port, timeout = DEFAULT_TIMEOUT, servername) {
       reject(err);
     });
   });
+}
+
+export function wrongProtocol(reason) {
+  return tagged('WRONG_PROTOCOL', `the reply is not valid: ${reason}`);
+}
+
+function notConnected(err) {
+  err.notConnected = true;
+  return err;
+}
+
+// Facts for a failed TCP exchange. Only a failed connection attempt means the
+// port is unreachable. Later failures prove that something accepted it.
+export function failureFacts(err) {
+  const facts = {
+    transport: { tcp_connect: err.notConnected ? 'fail' : 'success', error: err.code || err.message },
+    timeout: err.code === 'ETIMEDOUT',
+  };
+  if (!err.notConnected) {
+    if (['CONNECTION_CLOSED', 'ECONNRESET', 'EPIPE'].includes(err.code)) facts.reply = 'closed';
+    if (isInvalidReply(err)) facts.reply = 'invalid';
+  }
+  return facts;
+}
+
+// Reading past the end of a reply throws a RangeError about the offset.
+export function isInvalidReply(err) {
+  return err.code === 'WRONG_PROTOCOL' || err.code === 'ERR_BUFFER_OUT_OF_BOUNDS'
+    || (err.code === 'ERR_OUT_OF_RANGE' && /"offset"/.test(err.message));
 }
 
 function tagged(code, message) {

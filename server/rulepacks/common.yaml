@@ -1,0 +1,34 @@
+# Checked before every other rulepack. `reply` is set only when a device was
+# reached but what came back could not be used (see failureFacts in transport.js).
+
+rulepack: common
+rules:
+  - id: wrong-protocol
+    when:
+      reply: invalid
+    verdict:
+      severity: error
+      title: "Something answered, but not in this protocol"
+      detail: >
+        The address is reachable and sent a reply, but the reply is not valid
+        for the protocol you selected. Usually another service is using this
+        port. It can also be a serial or protocol converter in the wrong mode.
+      next_steps:
+        - "Check the port number and the protocol you selected"
+        - "Open the Raw tab, or use TCP/UDP Probe, to see what is answering"
+
+  - id: connection-closed
+    when:
+      reply: closed
+    verdict:
+      severity: warn
+      title: "The device closed the connection without answering"
+      detail: >
+        The connection was accepted and then closed before a complete reply
+        arrived. Devices do this when all their connections are in use, when
+        they only accept certain addresses, or when the port belongs to
+        another service.
+      next_steps:
+        - "Close other programs that are connected to the device, then try again"
+        - "Check whether the device only accepts listed IP addresses"
+        - "Check the port number"

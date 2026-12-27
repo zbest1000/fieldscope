@@ -12,7 +12,7 @@
 // Implemented raw over TCP 102. No Snap7 native dependency; the framing is
 // well-specified and produces real bytes for the Raw tab.
 
-import { tcpConnect, tcpRequest } from '../transport/transport.js';
+import { tcpConnect, tcpRequest, failureFacts } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 
 export const manifest = {
@@ -239,6 +239,9 @@ function parseSzlModuleId(buf) {
   return { order_number: mlfb, version, record_count: recordCount, record_len: recordLen };
 }
 
+// Every S7 message is wrapped in TPKT, which starts with version 3.
+const notTpkt = (buf) => (buf[0] !== 3 || (buf.length > 1 && buf[1] !== 0) ? 'it is not an ISO-on-TCP message' : null);
+
 async function s7Session(ctx, { withSzl, read } = {}) {
   const timeout = ctx.params?.timeout ?? 3000;
   const rack = ctx.params?.rack ?? 0;
@@ -249,7 +252,7 @@ async function s7Session(ctx, { withSzl, read } = {}) {
     // 1) COTP connection (rack/slot).
     const cr = cotpConnectionRequest(rack, slot);
     frames.cr = cr;
-    const { data: cc, rttMs: cotpRtt } = await tcpRequest(socket, cr, { timeout, isComplete: tpktComplete });
+    const { data: cc, rttMs: cotpRtt } = await tcpRequest(socket, cr, { timeout, isComplete: tpktComplete, invalid: notTpkt });
     frames.cc = cc;
     if (!isConnectionConfirm(cc)) {
       return { cotp_ok: false, frames, connectMs, cotpRtt };
@@ -257,7 +260,7 @@ async function s7Session(ctx, { withSzl, read } = {}) {
     // 2) S7 setup communication (PDU negotiation).
     const setupReq = s7SetupCommunication();
     frames.setupReq = setupReq;
-    const { data: setupResp, rttMs } = await tcpRequest(socket, setupReq, { timeout, isComplete: tpktComplete });
+    const { data: setupResp, rttMs } = await tcpRequest(socket, setupReq, { timeout, isComplete: tpktComplete, invalid: notTpkt });
     frames.setupResp = setupResp;
     const setup = parseSetupResponse(setupResp);
     let szl = null;
@@ -266,7 +269,7 @@ async function s7Session(ctx, { withSzl, read } = {}) {
       const szlReq = s7ReadSzl(0x0011, 0x0001);
       frames.szlReq = szlReq;
       try {
-        const { data: szlResp } = await tcpRequest(socket, szlReq, { timeout, isComplete: tpktComplete });
+        const { data: szlResp } = await tcpRequest(socket, szlReq, { timeout, isComplete: tpktComplete, invalid: notTpkt });
         frames.szlResp = szlResp;
         szl = parseSzlModuleId(szlResp);
       } catch {
@@ -279,7 +282,7 @@ async function s7Session(ctx, { withSzl, read } = {}) {
       const readReq = s7ReadVar(read.area, read.db, read.start, read.count);
       frames.readReq = readReq;
       try {
-        const { data: readResp } = await tcpRequest(socket, readReq, { timeout, isComplete: tpktComplete });
+        const { data: readResp } = await tcpRequest(socket, readReq, { timeout, isComplete: tpktComplete, invalid: notTpkt });
         frames.readResp = readResp;
         readResult = parseReadVarResponse(readResp);
       } catch {
@@ -315,12 +318,13 @@ function facts(r) {
 }
 
 function errorFacts(err) {
-  const timeout = err.code === 'ETIMEDOUT';
+  const facts = failureFacts(err);
+  // An S7 PLC also hangs up on a wrong rack or slot; its own rule says so.
+  if (facts.reply === 'closed') delete facts.reply;
   return {
-    transport: { tcp_connect: timeout ? 'success' : 'fail', error: err.code || err.message },
+    ...facts,
     cotp: { confirmed: false },
     s7: { setup: false },
-    timeout,
   };
 }
 

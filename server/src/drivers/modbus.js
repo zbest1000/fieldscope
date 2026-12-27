@@ -9,7 +9,7 @@
 // write_capable and gated by the orchestrator behind the double-gate (§4.1);
 // the driver simply refuses to build a write frame unless ctx.armed is true.
 
-import { tcpConnect, tcpRequest } from '../transport/transport.js';
+import { tcpConnect, tcpRequest, failureFacts, wrongProtocol } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 
 export const manifest = {
@@ -107,6 +107,14 @@ function isComplete(buf) {
   return buf.length >= 6 + len;
 }
 
+// Another service on the port must not be read as register values.
+function notModbus(buf, fc) {
+  if (buf.length >= 4 && buf.readUInt16BE(2) !== 0) return 'the Modbus protocol ID is not 0';
+  if (buf.length >= 6 && (buf.readUInt16BE(4) < 3 || buf.readUInt16BE(4) > 254)) return 'the Modbus length is out of range';
+  if (buf.length >= 8 && (buf[7] & 0x7f) !== fc) return 'it answers a different Modbus function';
+  return null;
+}
+
 function parseResponse(buf, expectedFc) {
   if (buf.length < 8) return { error: 'short-frame', raw: buf };
   const tid = buf.readUInt16BE(0);
@@ -140,7 +148,10 @@ async function transact(host, port, unitId, pdu, timeout) {
   const { socket, connectMs } = await tcpConnect(host, port, timeout);
   try {
     const { buf } = frame(unitId, pdu);
-    const { data, rttMs } = await tcpRequest(socket, buf, { timeout, isComplete });
+    const { data, rttMs, partial } = await tcpRequest(socket, buf, {
+      timeout, isComplete, invalid: (reply) => notModbus(reply, pdu[0]),
+    });
+    if (partial) throw wrongProtocol('it is incomplete');
     return { request: buf, response: data, connectMs, rttMs };
   } finally {
     socket.destroy();
@@ -329,6 +340,11 @@ async function doRead(ctx, area, address, count, format = 'uint16', order = 'ABC
     timeout,
   );
   const parsed = parseResponse(response, fc);
+  const isBits = area === 'coils' || area === 'discrete';
+  const size = isBits ? Math.ceil(count / 8) : count * 2;
+  if (!parsed.exception && (parsed.data[0] !== size || parsed.data.length < size + 1)) {
+    throw wrongProtocol(`it does not hold the ${count} ${isBits ? 'bits' : 'registers'} asked for`);
+  }
   const decoded = decodeReadResponse(area, parsed, count, format, order);
   return { request, response, parsed, decoded, connectMs, rttMs, area, address, count };
 }
@@ -368,7 +384,7 @@ export const verbs = {
           result: { connected: false, error: err.code || err.message },
           error: err,
         }),
-        facts: { transport: { tcp_connect: 'fail', error: err.code } },
+        facts: failureFacts(err),
       };
     }
   },
@@ -401,7 +417,7 @@ export const verbs = {
           result: { modbus_responding: false, error: err.code || err.message },
           error: err,
         }),
-        facts: { transport: { tcp_connect: err.code === 'ETIMEDOUT' ? 'success' : 'fail' }, timeout: err.code === 'ETIMEDOUT' },
+        facts: failureFacts(err),
       };
     }
   },
@@ -416,10 +432,13 @@ export const verbs = {
     const order = orderOf(ctx);
     const stride = registerStride(format);
     const tree = [];
+    let failure = null;
+    let answered = false;
     for (const area of areas) {
       const isBits = area === 'coils' || area === 'discrete';
       try {
         const r = await doRead(ctx, area, 0, 8, isBits ? 'uint16' : format, order);
+        answered = true;
         if (r.decoded) {
           tree.push({
             area,
@@ -433,6 +452,8 @@ export const verbs = {
         }
       } catch (err) {
         tree.push({ area, error: err.code || err.message });
+        failure = err;
+        if (err.notConnected) break; // the other areas would fail the same way
       }
     }
     return {
@@ -440,8 +461,9 @@ export const verbs = {
         verb: 'browse',
         result: { tree },
         raw: `browsed ${tree.length} areas`,
+        error: answered ? null : failure,
       }),
-      facts: {},
+      facts: answered ? {} : { ...failureFacts(failure), response: 'none' },
     };
   },
 
@@ -483,7 +505,7 @@ export const verbs = {
     } catch (err) {
       return {
         artifact: makeArtifact({ verb: 'read', raw: `error: ${err.code || err.message}`, error: err }),
-        facts: { transport: { tcp_connect: err.code === 'ETIMEDOUT' ? 'success' : 'fail' }, timeout: err.code === 'ETIMEDOUT' },
+        facts: failureFacts(err),
       };
     }
   },
@@ -608,9 +630,8 @@ export const verbs = {
       const r = await doRead(ctx, ctx.params?.area ?? 'holding', ctx.params?.address ?? 0, ctx.params?.count ?? 1);
       return { facts: readFacts(r), rulepack: 'modbus-tcp', raw: bytesRaw(r.request, r.response), decode: r.parsed };
     } catch (err) {
-      const timeout = err.code === 'ETIMEDOUT';
       return {
-        facts: { transport: { tcp_connect: timeout ? 'success' : 'fail' }, response: 'none', timeout },
+        facts: { ...failureFacts(err), response: 'none' },
         rulepack: 'modbus-tcp',
         raw: `error: ${err.code || err.message}`,
       };

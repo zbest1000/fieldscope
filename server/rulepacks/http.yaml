@@ -16,6 +16,35 @@ rules:
         - "Confirm the port and scheme (80/http vs 443/https, or a custom port)"
         - "Check the device's web service is enabled"
 
+  - id: tls-failed
+    when:
+      transport.tcp_connect: success
+      transport.error: EPROTO
+    verdict:
+      severity: error
+      title: "The port is open but does not accept HTTPS"
+      detail: >
+        A connection was made, but the encrypted handshake failed. The port may
+        serve plain HTTP, or only TLS versions that are no longer accepted.
+      next_steps:
+        - "Set the scheme to http and try again"
+        - "Use the TLS driver to inspect the handshake"
+
+  - id: no-response
+    when:
+      transport.tcp_connect: success
+      timeout: true
+    verdict:
+      severity: warn
+      title: "Port open but no HTTP response"
+      detail: >
+        The connection was accepted, but no reply arrived in time. The web
+        service may be overloaded or hung, or the port may belong to another
+        protocol that waits for a different request.
+      next_steps:
+        - "Check the port number"
+        - "Try again with a longer timeout"
+
   - id: server-error
     when:
       transport.tcp_connect: success

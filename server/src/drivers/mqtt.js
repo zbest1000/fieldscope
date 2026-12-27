@@ -107,7 +107,7 @@ function mqttAttempt(ctx, { keepOpen = false } = {}) {
       // return code (1–5); transport errors carry the usual ECONNREFUSED etc.
       if (typeof err.code === 'number') finish({ failure: { connack_code: err.code } });
       else if (/connack timeout/i.test(err.message || '')) finish({ failure: { timeout: true } });
-      else finish({ failure: { error: err.code || err.message } });
+      else finish({ failure: { error: err.code || err.message, reply: err.code ? 'closed' : 'invalid' } });
     });
   });
 }
@@ -150,6 +150,7 @@ async function gatherFacts(ctx) {
           ? { code: f.connack_code, code_text: CONNACK_TEXT[f.connack_code] || `code ${f.connack_code}` }
           : { code: 'none', error: f.error },
       timeout: !!f.timeout,
+      reply: f.reply,
     },
   };
 }

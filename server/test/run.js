@@ -30,6 +30,7 @@ import { startOpcuaSim } from './opcua-sim.js';
 import { startDhcpSim } from './dhcp-sim.js';
 import { startProfinetDcpSim } from './profinet-dcp-sim.js';
 import * as profinetDcp from '../src/drivers/profinet-dcp.js';
+import dgram from 'node:dgram';
 import net from 'node:net';
 import http from 'node:http';
 import yaml from 'js-yaml';
@@ -1936,6 +1937,86 @@ async function main() {
     assert.match(runtime, /^(ENV)?\s+HOST=0\.0\.0\.0\b/m);
     const compose = yaml.load(fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8'));
     assert.deepStrictEqual(compose.services.fieldscope.ports, ['127.0.0.1:25100:25100']);
+  });
+
+  await test('an unreachable device is never reported as an open port', async () => {
+    const { tcpConnect, failureFacts } = await import('../src/transport/transport.js');
+    const err = await tcpConnect('192.0.2.1', 502, 50).then(() => null, (e) => e); // reserved, never answers
+    assert.strictEqual(failureFacts(err).transport.tcp_connect, 'fail');
+    const { orchestrator } = makeStack();
+    for (const driverId of ['modbus-tcp', 'dnp3', 'iec104', 's7comm', 'ethernet-ip', 'opcua', 'http']) {
+      const ses = orchestrator.openSession({ driverId, host: '192.0.2.1' });
+      const a = await orchestrator.diagnose(ses.id, { timeout: 500 });
+      assert.match(a.verdicts[0]?.rule_id || 'none', /port-closed|refused|unreachable/, driverId);
+    }
+  });
+
+  await test('another service on the port is reported as such, not as device data', async () => {
+    const page = 'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n';
+    const other = net.createServer((s) => { s.on('error', () => {}); s.once('data', () => s.write(page)); });
+    const echo = net.createServer((s) => { s.on('error', () => {}); s.pipe(s); });
+    const hangup = net.createServer((s) => { s.on('error', () => {}); s.end(); });
+    const listen = (srv) => new Promise((r) => { srv.listen(0, '127.0.0.1', () => r(srv.address().port)); });
+    const ports = { other: await listen(other), echo: await listen(echo), hangup: await listen(hangup) };
+    const { orchestrator } = makeStack();
+    const verdict = async (driverId, port, verb = 'diagnose') => {
+      const ses = orchestrator.openSession({ driverId, host: '127.0.0.1', port }).id;
+      return verb === 'diagnose' ? orchestrator.diagnose(ses, { timeout: 500 }) : orchestrator.runVerb(ses, verb, {});
+    };
+    try {
+      for (const driverId of ['modbus-tcp', 'dnp3', 's7comm']) {
+        assert.strictEqual((await verdict(driverId, ports.other)).verdicts[0].rule_id, 'wrong-protocol', driverId);
+      }
+      for (const port of [ports.other, ports.echo]) {
+        const read = await verdict('modbus-tcp', port, 'read');
+        assert.match(read.error, /not valid/);
+        assert.ok(!read.result?.values);
+      }
+      assert.strictEqual((await verdict('modbus-tcp', ports.hangup)).verdicts[0].rule_id, 'connection-closed');
+    } finally { other.close(); echo.close(); hangup.close(); }
+
+    const udp = dgram.createSocket('udp4');
+    await new Promise((r) => { udp.bind(0, '127.0.0.1', r); });
+    udp.on('message', (_m, from) => udp.send(page, from.port, from.address));
+    try {
+      for (const driverId of ['coap', 'ntp', 'snmp']) {
+        assert.strictEqual((await verdict(driverId, udp.address().port)).verdicts[0].rule_id, 'wrong-protocol', driverId);
+      }
+      assert.strictEqual((await verdict('bacnet', udp.address().port)).verdicts[0].rule_id, 'not-iam');
+    } finally { udp.close(); }
+  });
+
+  await test('malformed SNMP replies are rejected before decoding', async () => {
+    const { checkResponse } = await import('../src/drivers/snmp-packet.js');
+    const packet = (varbind) => {
+      const tlv = (tag, ...parts) => { const b = Buffer.concat(parts); return Buffer.concat([Buffer.from([tag, b.length]), b]); };
+      const int = tlv(2, Buffer.from([1]));
+      return tlv(0x30, int, tlv(4, Buffer.from('public')), tlv(0xa2, int, int, int, tlv(0x30, tlv(0x30, Buffer.from(varbind, 'hex')))));
+    };
+    assert.strictEqual(checkResponse(packet('06022b060500')).lastOid, '2b06');
+    // An OID longer than the packet makes net-snmp loop forever.
+    for (const bad of ['067f2b060500', '06022b06067f2b', '06022b060501aa', '06000500', '06022b06']) {
+      assert.strictEqual(checkResponse(packet(bad)), null, bad);
+    }
+    const whole = packet('06022b060500');
+    for (let i = 0; i < whole.length; i++) assert.strictEqual(checkResponse(whole.subarray(0, i)), null);
+  });
+
+  await test('an HTTP reply that stalls or never ends still finishes', async () => {
+    const stall = http.createServer((_req, res) => { res.writeHead(200, { 'Content-Length': 100 }); res.write('part'); });
+    const stream = http.createServer((_req, res) => {
+      res.writeHead(200);
+      const t = setInterval(() => res.write('frame'), 20);
+      res.on('close', () => clearInterval(t));
+    });
+    const { orchestrator } = makeStack();
+    const run = async (srv) => {
+      await new Promise((r) => { srv.listen(0, '127.0.0.1', r); });
+      const ses = orchestrator.openSession({ driverId: 'http', host: '127.0.0.1', port: srv.address().port }).id;
+      try { return (await orchestrator.diagnose(ses, { timeout: 200 })).verdicts[0].rule_id; } finally { srv.closeAllConnections(); srv.close(); }
+    };
+    assert.strictEqual(await run(stall), 'no-response');
+    assert.strictEqual(await run(stream), 'healthy');
   });
 
   sim.server.close();
