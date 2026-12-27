@@ -1144,6 +1144,45 @@ async function main() {
     assert.strictEqual(sim.stats.sessions, 0);
     sim.server.close();
   });
+  await test('opcua stops before signing in when a server certificate changes', async () => {
+    const { createCertificate } = await import('../src/drivers/opcua-security.js');
+    const { KnownServers } = await import('../src/drivers/opcua-known-servers.js');
+    const other = await createCertificate({ name: 'other', uri: 'urn:other', host: 'other' });
+    const first = await startOpcuaSim({ username: 'ops', securedOnly: true });
+    const { port } = first;
+    const { orchestrator } = makeStack();
+    const settings = { username: 'ops', password: 'secret' };
+    const ses = orchestrator.openSession({ driverId: 'opcua', host: '127.0.0.1', port, settings }).id;
+    const read = () => orchestrator.runVerb(ses, 'read', {});
+    const stop = (sim) => new Promise((r) => { sim.server.close(r); });
+    assert.strictEqual((await read()).error, null);
+    assert.strictEqual((await read()).error, null);
+    await stop(first);
+
+    // Another device at the same address.
+    const second = await startOpcuaSim({ port, username: 'ops', securedOnly: true, identity: other });
+    const refused = await read();
+    assert.match(refused.error, /has changed/);
+    assert.strictEqual((await orchestrator.diagnose(ses)).verdicts[0].rule_id, 'server-certificate-changed');
+    assert.strictEqual(second.stats.signIns, 0);
+    const known = new KnownServers(process.env.FIELDSCOPE_DATA);
+    assert.throws(() => known.accept({ ...refused.result.certificate_change, fingerprint: 'x' }), /required/);
+    known.accept(refused.result.certificate_change);
+    assert.strictEqual((await read()).error, null);
+    await stop(second);
+
+    // It announces the known certificate, then slips in its own for the password.
+    const genuine = { ...other };
+    const swap = (await createCertificate({ name: 'third', uri: 'urn:third', host: 'third' })).certificate;
+    const third = await startOpcuaSim({ port, username: 'ops', identity: genuine, swapCertificate: swap });
+    assert.match((await read()).error, /has changed/);
+    assert.strictEqual(third.stats.signIns, 0);
+    await stop(third);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldscope-known-'));
+    fs.writeFileSync(path.join(dir, 'opcua-servers.json'), '{');
+    assert.throws(() => new KnownServers(dir).changed('a:1', swap), /cannot be read/);
+  });
   await test('opcua encryption rejects tampered messages and survives every key size', async () => {
     const sec = await import('../src/drivers/opcua-security.js');
     const plain = Buffer.from('sequence and body');

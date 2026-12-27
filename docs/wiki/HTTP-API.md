@@ -24,6 +24,7 @@ curl -s -X POST $API/sessions/$SESSION/close
 | `GET /health` | Version and status |
 | `GET /drivers`, `GET /drivers/:id` | Protocols and their parameters |
 | `GET /opcua/certificate` | Fieldscope's OPC UA certificate, without its private key |
+| `POST /opcua/servers` | Accept a changed server certificate; send the `certificate_change` object from the failed read |
 | `GET /rulepacks` | Loaded rulepacks |
 | `POST /rulepacks/reload` | Reload rules from disk |
 

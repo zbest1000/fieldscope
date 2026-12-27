@@ -11,6 +11,7 @@ import { Server as SocketServer } from 'socket.io';
 
 import { DriverRegistry } from './src/drivers/index.js';
 import { dataDir } from './src/data-dir.js';
+import { KnownServers } from './src/drivers/opcua-known-servers.js';
 import { clientIdentity } from './src/drivers/opcua-security.js';
 import { EvidenceStore } from './src/evidence/store.js';
 import { RulesEngine } from './src/rules/engine.js';
@@ -111,6 +112,8 @@ app.get('/api/opcua/certificate', async (_req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+// Accepts a server's new certificate after a person has compared it.
+app.post('/api/opcua/servers', wrap(async (req) => new KnownServers(DATA_DIR).accept(req.body)));
 app.get('/api/rulepacks', (_req, res) => res.json({ packs: rules.listPacks() }));
 app.post('/api/rulepacks/reload', wrap(async () => ({ loaded: rules.load() })));
 

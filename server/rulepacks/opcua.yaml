@@ -135,6 +135,22 @@ rules:
         - "On the server, move that certificate from rejected to trusted, or import the file that Read lets you download"
         - "Try again. Some servers need a restart first"
 
+  - id: server-certificate-changed
+    when:
+      session.problem: changed
+    verdict:
+      severity: error
+      title: "The server's certificate has changed"
+      detail: >
+        This is not the certificate Fieldscope saw before at this address. That
+        is normal after the certificate was renewed or the server was replaced
+        or reinstalled. Otherwise, another device may be posing as the server.
+        Fieldscope stopped before signing in.
+      next_steps:
+        - "Compare the new thumbprint with the one shown on the server itself"
+        - "If they match, run Read and accept the new certificate"
+        - "If they do not match, find out which device is using this address"
+
   - id: no-usable-endpoint
     when:
       session.problem: security
