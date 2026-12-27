@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import { Server as SocketServer } from 'socket.io';
 
 import { DriverRegistry } from './src/drivers/index.js';
+import { dataDir } from './src/data-dir.js';
+import { clientIdentity } from './src/drivers/opcua-security.js';
 import { EvidenceStore } from './src/evidence/store.js';
 import { RulesEngine } from './src/rules/engine.js';
 import { Orchestrator } from './src/orchestrator/orchestrator.js';
@@ -22,7 +24,7 @@ const PORT = process.env.PORT || 25100;
 // Loopback unless told otherwise: there is no login, so reachable means usable.
 const HOST = process.env.HOST || '127.0.0.1';
 const { version: VERSION } = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-const DATA_DIR = process.env.FIELDSCOPE_DATA || path.join(__dirname, 'data');
+const DATA_DIR = dataDir();
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const registry = new DriverRegistry();
@@ -99,6 +101,15 @@ app.get('/api/drivers/:id', (req, res) => {
   const m = registry.manifest(req.params.id);
   if (!m) return res.status(404).json({ error: 'unknown driver' });
   res.json(m);
+});
+// The public half of Fieldscope's OPC UA certificate, for a server to trust.
+app.get('/api/opcua/certificate', async (_req, res) => {
+  try {
+    const { certificate } = await clientIdentity(DATA_DIR);
+    res.type('application/pkix-cert').attachment('fieldscope-opcua.der').send(certificate);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 app.get('/api/rulepacks', (_req, res) => res.json({ packs: rules.listPacks() }));
 app.post('/api/rulepacks/reload', wrap(async () => ({ loaded: rules.load() })));

@@ -86,11 +86,16 @@ export function GenericVerb({ driver, verb }) {
       {artifact && (
         <div className="mt-5">
           {artifact.verdicts?.length > 0 && <div className="mb-3">{artifact.verdicts.map((v, i) => <Verdict key={i} v={v} />)}</div>}
-          {artifact.result && <ResultView verb={verb} result={artifact.result} />}
+          {artifact.result && !artifact.result.client_certificate && <ResultView verb={verb} result={artifact.result} />}
           {artifact.error && (
             <div className="flex items-center gap-2 text-sm text-rose-400 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2">
-              <Icon name="error" size={16} /> {artifact.error}
+              <Icon name="error" size={16} className="shrink-0" /> <span className="min-w-0 break-words">{artifact.error}</span>
             </div>
+          )}
+          {artifact.result?.client_certificate && (
+            <a href={artifact.result.client_certificate} download className="inline-block mt-3 text-sm text-emerald-300 underline underline-offset-2">
+              Download Fieldscope's certificate
+            </a>
           )}
         </div>
       )}
@@ -106,6 +111,7 @@ function ResultView({ verb, result }) {
   if (result.tree) {
     return (
       <div className="space-y-3">
+        {result.connection && <p className="text-xs text-slate-500 break-words">Connection: {result.connection}</p>}
         {result.note && <p className="text-sm text-amber-300">{result.note}</p>}
         {result.tree.map((area, i) => (
           <div key={i} className="surface rounded-xl overflow-hidden">

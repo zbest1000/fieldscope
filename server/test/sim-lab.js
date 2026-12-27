@@ -90,6 +90,7 @@ await up('sparkplug edge node', '→ mqtt :1883 (Plant1/Line3, periodic rebirth)
   return { close: () => node.stop() };
 });
 await up('opcua server', ':4840   (3 endpoints; a boiler with 5 variables)', () => startOpcuaSim({ port: 4840 }));
+await up('opcua encrypted', ':4841   (encrypted connections only; login ops/secret)', () => startOpcuaSim({ port: 4841, securedOnly: true, username: 'ops' }));
 await up('dns server', ':5354/udp (zone plant.local: plc/gw + A/MX/TXT/NS)', () => startDnsSim({ port: 5354 }));
 await up('ntp server', ':1123/udp (stratum 2, synchronized)', () => startNtpSim({ port: 1123, stratum: 2 }));
 await up('http server', ':8080   (JSON /health; /secure 401, /boom 500)', () => startHttpSim({ port: 8080 }));

@@ -47,6 +47,9 @@ async function test(name, fn) {
   }
 }
 
+// Keeps the OPC UA certificate that tests create out of the real data folder.
+process.env.FIELDSCOPE_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldscope-data-'));
+
 function makeStack() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldscope-test-'));
   const registry = new DriverRegistry();
@@ -1104,19 +1107,67 @@ async function main() {
     assert.match((await read({ node: 'Boiler' })).error, /is not a node ID/);
     assert.strictEqual(uaSim.stats.sessions, 0, 'every session must be closed');
   });
-  await test('opcua explains refused sign-ins and encryption-only servers', async () => {
+  await test('opcua explains refused sign-ins and never exposes a password', async () => {
     const locked = await startOpcuaSim({ username: 'ops' });
-    const secured = await startOpcuaSim({ securedOnly: true });
     const { orchestrator } = makeStack();
-    const open = (port, settings) => orchestrator.openSession({ driverId: 'opcua', host: '127.0.0.1', port, settings }).id;
-    assert.match((await orchestrator.runVerb(open(locked.port), 'read', {})).error, /requires a user name/);
-    assert.strictEqual((await orchestrator.diagnose(open(locked.port))).verdicts[0].rule_id, 'sign-in-refused');
-    // This server offers no way to encrypt the password, so it is never sent.
-    const plain = await orchestrator.runVerb(open(locked.port, { username: 'ops', password: 'hunter2' }), 'read', {});
+    const open = (settings) => orchestrator.openSession({ driverId: 'opcua', host: '127.0.0.1', port: locked.port, settings }).id;
+    assert.match((await orchestrator.runVerb(open(), 'read', {})).error, /requires a user name/);
+    assert.strictEqual((await orchestrator.diagnose(open())).verdicts[0].rule_id, 'sign-in-refused');
+    // Its unencrypted endpoint cannot protect the password, so it is not sent there.
+    const user = { username: 'ops', password: 'secret' };
+    const plain = await orchestrator.runVerb(open({ ...user, security: 'none' }), 'read', {});
     assert.match(plain.error, /will not send/);
-    assert.doesNotMatch(JSON.stringify(plain), /hunter2/);
-    assert.strictEqual((await orchestrator.diagnose(open(secured.port))).verdicts[0].rule_id, 'encryption-required');
-    locked.server.close(); secured.server.close();
+    // Automatic uses the encrypted endpoint instead.
+    const auto = await orchestrator.runVerb(open(user), 'read', {});
+    assert.strictEqual(auto.error, null);
+    assert.match(auto.result.connection, /^encrypted with Basic256Sha256/);
+    assert.match((await orchestrator.runVerb(open({ ...user, password: 'wrong' }), 'read', {})).error, /refused the sign-in/);
+    locked.server.close();
+  });
+  await test('opcua reads over an encrypted connection once the server trusts Fieldscope', async () => {
+    const { thumbprint, clientIdentity } = await import('../src/drivers/opcua-security.js');
+    let trusted = null;
+    const sim = await startOpcuaSim({ securedOnly: true, trust: (cert) => thumbprint(cert) === trusted });
+    const { orchestrator } = makeStack();
+    const open = (settings) => orchestrator.openSession({ driverId: 'opcua', host: '127.0.0.1', port: sim.port, settings }).id;
+    const refused = await orchestrator.runVerb(open(), 'read', {});
+    trusted = /thumbprint ([0-9A-F]{40})/.exec(refused.error)[1];
+    assert.strictEqual(refused.result.client_certificate, '/api/opcua/certificate');
+    assert.strictEqual((await clientIdentity(process.env.FIELDSCOPE_DATA)).thumbprint, trusted);
+    const read = await orchestrator.runVerb(open(), 'read', {});
+    assert.strictEqual(read.error, null);
+    assert.strictEqual(read.result.points, 5);
+    assert.doesNotMatch(JSON.stringify(read.raw), new RegExp(Buffer.from('Temperature').toString('hex')), 'names must not be readable on the wire');
+    assert.match((await orchestrator.runVerb(open({ security: 'none' }), 'read', {})).error, /does not offer an unencrypted connection/);
+    trusted = null;
+    assert.strictEqual((await orchestrator.diagnose(open())).verdicts[0].rule_id, 'certificate-not-trusted');
+    assert.strictEqual(sim.stats.sessions, 0);
+    sim.server.close();
+  });
+  await test('opcua encryption rejects tampered messages and survives every key size', async () => {
+    const sec = await import('../src/drivers/opcua-security.js');
+    const plain = Buffer.from('sequence and body');
+    const nonces = [Buffer.alloc(32, 1), Buffer.alloc(32, 2)];
+    const [small, large] = await Promise.all([2048, 3072].map((bits) => sec.createCertificate({ name: 'x', uri: 'urn:x', host: 'x', bits })));
+    for (const name of Object.keys(sec.POLICIES)) {
+      const policyUri = sec.POLICY + name;
+      for (const [from, to] of [[small, large], [large, small]]) {
+        const message = sec.sealOpen({ policyUri, plain, certificate: from.certificate, privateKey: from.privateKey, peerCertificate: to.certificate });
+        assert.strictEqual(message.readUInt32LE(4), message.length);
+        const offset = 12 + 4 + policyUri.length + 4 + from.certificate.length + 4 + 20;
+        const open = (m) => sec.unsealOpen({ policyUri, message: m, offset, privateKey: to.privateKey, peerCertificate: from.certificate });
+        assert.ok(open(message).equals(plain));
+        const altered = Buffer.from(message); altered[9] ^= 1;
+        assert.throws(() => open(altered), /could not be verified/);
+      }
+      for (const encrypted of [true, false]) {
+        const keys = sec.deriveKeys(policyUri, ...nonces);
+        const message = sec.seal({ type: 'MSGF', head: Buffer.alloc(8), plain, keys, encrypted });
+        assert.ok(sec.unseal({ message, offset: 16, keys, encrypted }).equals(plain));
+        const altered = Buffer.from(message); altered[20] ^= 1;
+        assert.throws(() => sec.unseal({ message: altered, offset: 16, keys, encrypted }), /could not be verified/);
+      }
+    }
   });
   await test('opcua survives malformed and truncated server messages', async () => {
     const { Reader, UaError, messageComplete, statusText } = await import('../src/drivers/opcua-client.js');

@@ -8,6 +8,12 @@
 import { tcpConnect, tcpRequest } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 import { UaClient, UaError, Reader, buildHello, encodeNodeId, messageComplete, statusText } from './opcua-client.js';
+import { clientIdentity, leafCertificate, thumbprint } from './opcua-security.js';
+import { dataDir } from '../data-dir.js';
+
+// Automatic avoids encryption when it can, because an encrypted connection only
+// works after someone has trusted Fieldscope's certificate on the server.
+const SECURITY = { type: 'enum', options: ['automatic', 'none', 'encrypted'], default: 'automatic' };
 
 export const manifest = {
   id: 'opcua',
@@ -19,22 +25,23 @@ export const manifest = {
   mode: 'full',
   lib: '🟢 built-in read-only client',
   describe:
-    'Checks the endpoint and sign-in, lists the security each endpoint offers, and reads variables. Reads need an endpoint without encryption.',
+    'Checks the endpoint and sign-in, lists the security each endpoint offers, and reads variables, with or without encryption.',
   verbs: ['connect', 'identify', 'browse', 'read', 'monitor', 'diagnose'],
-  connection: ['endpoint_url', 'username', 'password'],
+  connection: ['endpoint_url', 'security', 'username', 'password'],
   params: {
     connect: { endpoint_url: { type: 'string' } },
     identify: { endpoint_url: { type: 'string' } },
     browse: { endpoint_url: { type: 'string' }, timeout: { type: 'number', min: 500, max: 30000 } },
     read: {
       endpoint_url: { type: 'string' },
+      security: SECURITY,
       username: { type: 'string' },
       password: { type: 'string', secret: true },
       node: { type: 'string', label: 'node ID (blank = everything)' },
       max_points: { type: 'number', default: 200, min: 1, max: 2000 },
     },
     monitor: { endpoint_url: { type: 'string' } },
-    diagnose: { endpoint_url: { type: 'string' }, username: { type: 'string' }, password: { type: 'string', secret: true } },
+    diagnose: { endpoint_url: { type: 'string' }, security: SECURITY, username: { type: 'string' }, password: { type: 'string', secret: true } },
   },
 };
 
@@ -71,12 +78,13 @@ function parseResponse(buf) {
 }
 
 function client(ctx) {
-  const port = ctx.port || 4840;
   return new UaClient({
     host: ctx.host,
-    port,
-    endpointUrl: ctx.params?.endpoint_url || `opc.tcp://${ctx.host}:${port}`,
+    port: ctx.port || 4840,
+    endpointUrl: ctx.params?.endpoint_url,
     timeout: ctx.params?.timeout ?? 5000,
+    security: ctx.params?.security,
+    identity: () => clientIdentity(dataDir()),
   });
 }
 
@@ -313,7 +321,7 @@ export const verbs = {
         artifact: makeArtifact({
           verb: 'browse',
           raw: ua.last,
-          decode: endpoints,
+          decode: endpoints.map(({ certificate, ...ep }) => ({ ...ep, server_certificate: certificate ? thumbprint(leafCertificate(certificate)) : null })),
           result: {
             endpoint_url: ua.endpointUrl,
             server_name: endpoints.find((e) => e.server_name)?.server_name || null,
@@ -354,10 +362,11 @@ export const verbs = {
     const max = ctx.params?.max_points ?? 200;
     try {
       encodeNodeId(node);
-      await ua.open();
-      await ua.login(login(ctx));
+      await ua.signIn(login(ctx));
       const r = await readBelow(ua, node, max);
       const notes = [];
+      const security = ua.describeSecurity();
+      if (security.expired) notes.push('The server certificate has expired. Clients that check it will refuse to connect.');
       if (!r.complete) notes.push(`Only the first ${r.count} variables are shown. Enter a node ID to read one part of the server, or raise max points.`);
       if (!r.count) notes.push('There are no variables here that this sign-in can see.');
       if (r.bad) notes.push(`${r.bad} of ${r.count} could not be read. The reason is shown in place of the value.`);
@@ -365,7 +374,7 @@ export const verbs = {
         artifact: makeArtifact({
           verb: 'read',
           raw: ua.last,
-          result: { node, points: r.count, unreadable: r.bad, complete: r.complete, note: notes.join(' ') || null, tree: r.tree },
+          result: { node, connection: security.text, points: r.count, unreadable: r.bad, complete: r.complete, note: notes.join(' ') || null, tree: r.tree },
         }),
         facts: { transport: { tcp_connect: 'success' }, uacp: { ack: true }, session: sessionFacts(null), timeout: false },
       };
@@ -374,7 +383,7 @@ export const verbs = {
         artifact: makeArtifact({
           verb: 'read',
           raw: ua.last || `error: ${err.code || err.message}`,
-          result: { node, points: 0 },
+          result: { node, points: 0, ...(err.kind === 'trust' && { client_certificate: '/api/opcua/certificate' }) },
           error: err,
         }),
         facts: err.kind === 'input' ? {} : clientErrorFacts(err),
@@ -408,8 +417,7 @@ export const verbs = {
 async function trySignIn(ctx) {
   const ua = client(ctx);
   try {
-    await ua.open();
-    await ua.login(login(ctx));
+    await ua.signIn(login(ctx));
     return sessionFacts(null);
   } catch (err) {
     return sessionFacts(err);

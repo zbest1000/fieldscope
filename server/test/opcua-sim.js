@@ -14,12 +14,20 @@
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { Reader, array, bytes, f64, encodeNodeId, typeId } from '../src/drivers/opcua-client.js';
+import {
+  POLICIES, policyName, createCertificate, decrypt, deriveKeys, publicKeyOf, seal, sealOpen, sign, unseal, unsealOpen, verify,
+} from '../src/drivers/opcua-security.js';
 
 const SEC_POLICY_NONE = 'http://opcfoundation.org/UA/SecurityPolicy#None';
 const SEC_POLICY_B256 = 'http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256';
 const TRANSPORT_URI = 'http://opcfoundation.org/UA-Profile/Transport/uatcp-uasc-uabinary';
 
-export function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x80830000, serverName = 'Fieldscope OPC UA Sim', username = null, securedOnly = false } = {}) {
+// One certificate for every simulated server; making the key takes a moment.
+let identity;
+
+export async function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x80830000, serverName = 'Fieldscope OPC UA Sim', username = null, password = 'secret', securedOnly = false, trust = () => true } = {}) {
+  identity ??= createCertificate({ name: 'Fieldscope OPC UA Sim', uri: 'urn:fieldscope:sim', host: 'localhost' });
+  const own = await identity;
   const stats = { sessions: 0 };
   const server = net.createServer((socket) => {
     let pending = Buffer.alloc(0);
@@ -42,36 +50,67 @@ export function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x
       else socket.write(buildAck());
       return;
     }
-    if (type === 'OPN') { socket.write(buildOpn()); return; }
+    if (type === 'OPN') { socket.write(openChannel(frame, socket)); return; }
     if (type === 'MSG') { socket.write(service(frame, socket)); return; }
   }
 
+  function openChannel(frame, socket) {
+    const r = new Reader(frame, 12);
+    const policyUri = r.str();
+    if (policyUri === SEC_POLICY_NONE) return buildOpn();
+    const peerCertificate = Buffer.from(r.bytes());
+    r.bytes();
+    if (!trust(peerCertificate)) return buildError(0x80130000, null);
+    const request = new Reader(unsealOpen({ policyUri, message: frame, offset: r.o, privateKey: own.privateKey, peerCertificate }), 8);
+    request.nodeId(); request.nodeId(); request.dateTime(); request.u32(); request.u32(); request.str(); request.u32(); request.extensionObject();
+    request.u32(); request.u32();
+    const encrypted = request.u32() === 3;
+    const clientNonce = request.bytes();
+    socket.secure = {
+      policy: POLICIES[policyName(policyUri)], peerCertificate, encrypted,
+      send: deriveKeys(policyUri, NONCE, clientNonce), receive: deriveKeys(policyUri, clientNonce, NONCE),
+    };
+    return sealOpen({ policyUri, channel: 0x53550001, plain: openResponse(NONCE), certificate: own.certificate, privateKey: own.privateKey, peerCertificate });
+  }
+
   function service(frame, socket) {
-    const r = new Reader(frame, 16);
+    const secure = socket.secure;
+    const r = new Reader(secure ? unseal({ message: frame, offset: 16, keys: secure.receive, encrypted: secure.encrypted }) : frame.subarray(16));
     const seq = r.u32();
     r.u32();
     const type = r.nodeId();
     r.nodeId(); r.dateTime(); r.u32(); r.u32(); r.str(); r.u32(); r.extensionObject();
-    const reply = (id, body, status = 0) => message(seq, Buffer.concat([typeId(id), responseHeader(status), body]));
+    const reply = (id, body, status = 0) => message(seq, Buffer.concat([typeId(id), responseHeader(status), body]), secure);
     const fault = (status) => reply(397, Buffer.alloc(0), status);
-    const endpoints = () => endpointList(socket, serverName, { username, securedOnly });
+    const endpoints = () => endpointList(socket, serverName, { username, securedOnly, certificate: own.certificate });
     if (type === 'i=428') return reply(431, array(endpoints()));
     if (type === 'i=461') {
       stats.sessions += 1;
       socket.once('close', () => { if (socket.session) stats.sessions -= 1; });
       socket.session = true;
+      r.str(); r.str(); r.localizedText(); r.u32(); r.str(); r.str(); r.i32(); r.str(); r.str(); r.str();
+      const clientNonce = r.bytes();
+      const proof = secure ? [uaString(secure.policy.signatureUri), bytes(sign(secure.policy, Buffer.concat([r.bytes(), clientNonce]), own.privateKey))] : [uaString(null), byteStringNull()];
       return reply(464, Buffer.concat([
-        encodeNodeId('ns=1;i=1'), encodeNodeId('ns=1;i=77'), f64(60000), bytes(NONCE), byteStringNull(),
-        array(endpoints()), i32le(-1), uaString(null), byteStringNull(), u32(0),
+        encodeNodeId('ns=1;i=1'), encodeNodeId('ns=1;i=77'), f64(60000), bytes(NONCE), bytes(own.certificate),
+        array(endpoints()), i32le(-1), ...proof, u32(0),
       ]));
     }
     if (type === 'i=467') {
-      r.str(); r.bytes(); r.i32(); r.i32();
+      r.str();
+      const signature = r.bytes();
+      if (secure && !verify(secure.policy, Buffer.concat([own.certificate, NONCE]), publicKeyOf(secure.peerCertificate), signature)) return fault(0x80580000);
+      r.i32(); r.i32();
       const kind = r.nodeId();
       r.u8();
       const token = new Reader(r.bytes());
       token.str();
-      if (kind === 'i=324' && token.str() !== username) return fault(0x801f0000);
+      if (kind === 'i=324') {
+        const user = token.str();
+        const secret = decrypt(secure.policy, token.bytes(), own.privateKey);
+        const given = secret.subarray(4, 4 + secret.readUInt32LE(0) - NONCE.length).toString();
+        if (user !== username || given !== password) return fault(0x801f0000);
+      }
       return reply(470, Buffer.concat([bytes(NONCE), i32le(-1), i32le(-1)]));
     }
     if (type === 'i=473') { if (socket.session) stats.sessions -= 1; socket.session = false; return reply(476, Buffer.alloc(0)); }
@@ -112,7 +151,7 @@ export function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x
   }
 
   function buildError(code, reason) {
-    const reasonBuf = Buffer.from(reason, 'utf8');
+    const reasonBuf = Buffer.from(reason || '', 'utf8');
     const body = Buffer.alloc(8 + reasonBuf.length);
     body.writeUInt32LE(code >>> 0, 0); // Error (StatusCode)
     body.writeInt32LE(reasonBuf.length, 4); // Reason string length
@@ -121,7 +160,7 @@ export function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x
     return Buffer.concat([Buffer.from('ERRF', 'latin1'), u32(size), body]);
   }
 
-  return new Promise((resolve) => {
+  return await new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => resolve({ server, stats, port: server.address().port }));
   });
 }
@@ -162,44 +201,46 @@ function dataValue({ id, attribute }) {
 }
 
 // Splits a response into chunks of at most 200 bytes.
-function message(seq, body) {
+function message(seq, body, secure) {
   const out = [];
   for (let o = 0; o < body.length; o += 200) {
     const part = body.subarray(o, o + 200);
     const last = o + 200 >= body.length;
-    out.push(Buffer.from(last ? 'MSGF' : 'MSGC', 'latin1'), u32(24 + part.length), u32(0x53550001), u32(0x746f6b31), u32(seq + out.length), u32(seq), part);
+    const type = last ? 'MSGF' : 'MSGC';
+    const head = Buffer.concat([u32(0x53550001), u32(0x746f6b31)]);
+    const plain = Buffer.concat([u32(seq + out.length), u32(seq), part]);
+    out.push(secure
+      ? seal({ type, head, plain, keys: secure.send, encrypted: secure.encrypted })
+      : Buffer.concat([Buffer.from(type, 'latin1'), u32(16 + plain.length), head, plain]));
   }
   return Buffer.concat(out);
 }
 
-// OpenSecureChannelResponse (matches opcua.js parseOpn).
-function buildOpn() {
-  const body = Buffer.concat([
-    u32(0x53550001), // SecureChannelId (transport header)
-    uaString(SEC_POLICY_NONE),
-    byteStringNull(), // SenderCertificate
-    byteStringNull(), // ReceiverCertificateThumbprint
-    u32(1), u32(1), // SequenceHeader (seq, reqId)
-    nodeId4(449), // OpenSecureChannelResponse TypeId
-    responseHeader(),
-    u32(0), // ServerProtocolVersion
+// Sequence header and OpenSecureChannelResponse.
+function openResponse(nonce) {
+  return Buffer.concat([
+    u32(1), u32(1), nodeId4(449), responseHeader(), u32(0),
     // SecurityToken: ChannelId, TokenId, CreatedAt, RevisedLifetime
     u32(0x53550001), u32(0x746f6b31), dateTime0(), u32(3600000),
-    byteStringNull(), // ServerNonce
+    bytes(nonce),
   ]);
+}
+
+function buildOpn() {
+  const body = Buffer.concat([u32(0x53550001), uaString(SEC_POLICY_NONE), byteStringNull(), byteStringNull(), openResponse(null)]);
   return Buffer.concat([Buffer.from('OPNF', 'latin1'), u32(8 + body.length), body]);
 }
 
-function endpointList(socket, serverName, { username, securedOnly }) {
+function endpointList(socket, serverName, { username, securedOnly, certificate }) {
   const url = `opc.tcp://127.0.0.1:${socket.localPort}`;
   const secured = [
-    endpointDescription(url, serverName, 2 /* Sign */, SEC_POLICY_B256, 2, username),
-    endpointDescription(url, serverName, 3 /* SignAndEncrypt */, SEC_POLICY_B256, 3, username),
+    endpointDescription(url, serverName, 2 /* Sign */, SEC_POLICY_B256, 2, username, certificate),
+    endpointDescription(url, serverName, 3 /* SignAndEncrypt */, SEC_POLICY_B256, 3, username, certificate),
   ];
   return securedOnly ? secured : [endpointDescription(url, serverName, 1 /* None */, SEC_POLICY_NONE, 0, username), ...secured];
 }
 
-function endpointDescription(url, serverName, mode, policyUri, level, username) {
+function endpointDescription(url, serverName, mode, policyUri, level, username, certificate = null) {
   return Buffer.concat([
     uaString(url), // EndpointUrl
     uaString(`urn:fieldscope:${serverName}`), // ApplicationUri
@@ -209,7 +250,7 @@ function endpointDescription(url, serverName, mode, policyUri, level, username) 
     uaString(null), // GatewayServerUri
     uaString(null), // DiscoveryProfileUri
     i32le(1), uaString(url), // DiscoveryUrls
-    byteStringNull(), // ServerCertificate
+    bytes(certificate), // ServerCertificate
     u32(mode), // SecurityMode
     uaString(policyUri), // SecurityPolicyUri
     i32le(1), userTokenPolicy(username), // UserIdentityTokens
