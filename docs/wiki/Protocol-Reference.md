@@ -114,7 +114,7 @@ Shows edge nodes, their birth and death state, and metric values. **Diagnose** d
 - **Security** is in the target bar. *Automatic* uses an unencrypted endpoint when there is one that keeps your password safe, and otherwise the strongest encrypted one. *None* and *encrypted* force the choice.
 - Supported encryption is Basic256Sha256, Aes128_Sha256_RsaOaep and Aes256_Sha256_RsaPss. Older methods are left out because they are no longer safe.
 - Sign-in is anonymous unless you enter a user name. If a server only accepts a readable password, Fieldscope does not send it. Certificate sign-in is not supported.
-- Fieldscope does not check the server's certificate against a trusted list. **Read** shows its thumbprint so that you can compare it.
+- Fieldscope remembers a server's certificate the first time it connects with encryption or a password. If a different one appears later at that address, it stops before signing in and asks you to accept it. It cannot tell whether the first one was genuine, so compare the thumbprint that **Read** shows. Unencrypted, anonymous reads have no such protection.
 - A read stops at **max points** (200 by default) and says so. The server's own diagnostics are left out; enter `i=2253` to see them.
 - Structures are shown by type only. Monitor charts response time, not values.
 

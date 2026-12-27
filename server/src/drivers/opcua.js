@@ -9,6 +9,7 @@ import { tcpConnect, tcpRequest } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 import { UaClient, UaError, Reader, buildHello, encodeNodeId, messageComplete, statusText } from './opcua-client.js';
 import { clientIdentity, leafCertificate, thumbprint } from './opcua-security.js';
+import { KnownServers } from './opcua-known-servers.js';
 import { dataDir } from '../data-dir.js';
 
 // Automatic avoids encryption when it can, because an encrypted connection only
@@ -85,6 +86,7 @@ function client(ctx) {
     timeout: ctx.params?.timeout ?? 5000,
     security: ctx.params?.security,
     identity: () => clientIdentity(dataDir()),
+    known: new KnownServers(dataDir()),
   });
 }
 
@@ -383,7 +385,7 @@ export const verbs = {
         artifact: makeArtifact({
           verb: 'read',
           raw: ua.last || `error: ${err.code || err.message}`,
-          result: { node, points: 0, ...(err.kind === 'trust' && { client_certificate: '/api/opcua/certificate' }) },
+          result: { node, points: 0, ...(err.kind === 'trust' && { client_certificate: '/api/opcua/certificate' }), ...(err.change && { certificate_change: err.change }) },
           error: err,
         }),
         facts: err.kind === 'input' ? {} : clientErrorFacts(err),

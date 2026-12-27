@@ -77,6 +77,16 @@ export function GenericVerb({ driver, verb }) {
     }
   }
 
+  async function accept() {
+    try {
+      await api.acceptServerCertificate(artifact.result.certificate_change);
+    } catch (e) {
+      flash(e.message);
+      return;
+    }
+    await run();
+  }
+
   return (
     <div className="max-w-4xl animate-fade-in">
       <ParamForm spec={spec} value={params} onChange={setParams} />
@@ -86,7 +96,7 @@ export function GenericVerb({ driver, verb }) {
       {artifact && (
         <div className="mt-5">
           {artifact.verdicts?.length > 0 && <div className="mb-3">{artifact.verdicts.map((v, i) => <Verdict key={i} v={v} />)}</div>}
-          {artifact.result && !artifact.result.client_certificate && <ResultView verb={verb} result={artifact.result} />}
+          {artifact.result && !artifact.result.client_certificate && !artifact.result.certificate_change && <ResultView verb={verb} result={artifact.result} />}
           {artifact.error && (
             <div className="flex items-center gap-2 text-sm text-rose-400 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2">
               <Icon name="error" size={16} className="shrink-0" /> <span className="min-w-0 break-words">{artifact.error}</span>
@@ -96,6 +106,12 @@ export function GenericVerb({ driver, verb }) {
             <a href={artifact.result.client_certificate} download className="inline-block mt-3 text-sm text-emerald-300 underline underline-offset-2">
               Download Fieldscope's certificate
             </a>
+          )}
+          {artifact.result?.certificate_change && (
+            <div className="mt-3">
+              <Btn onClick={accept} disabled={busy}>Accept the new certificate</Btn>
+              <p className="mt-1.5 text-xs text-slate-500">Only do this if the new thumbprint matches the one on the server.</p>
+            </div>
           )}
         </div>
       )}

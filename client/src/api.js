@@ -23,6 +23,8 @@ export const api = {
   rulepacks: () => req('GET', '/rulepacks'),
   reloadRules: () => req('POST', '/rulepacks/reload'),
 
+  acceptServerCertificate: (change) => req('POST', '/opcua/servers', change),
+
   targets: () => req('GET', '/targets'),
   saveTarget: (t) => req('POST', '/targets', t),
   deleteTarget: (id) => req('DELETE', `/targets/${id}`),

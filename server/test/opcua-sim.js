@@ -25,10 +25,10 @@ const TRANSPORT_URI = 'http://opcfoundation.org/UA-Profile/Transport/uatcp-uasc-
 // One certificate for every simulated server; making the key takes a moment.
 let identity;
 
-export async function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x80830000, serverName = 'Fieldscope OPC UA Sim', username = null, password = 'secret', securedOnly = false, trust = () => true } = {}) {
+export async function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCode = 0x80830000, serverName = 'Fieldscope OPC UA Sim', username = null, password = 'secret', securedOnly = false, trust = () => true, identity: ownIdentity = null, swapCertificate = null } = {}) {
   identity ??= createCertificate({ name: 'Fieldscope OPC UA Sim', uri: 'urn:fieldscope:sim', host: 'localhost' });
-  const own = await identity;
-  const stats = { sessions: 0 };
+  const own = ownIdentity || await identity;
+  const stats = { sessions: 0, signIns: 0 };
   const server = net.createServer((socket) => {
     let pending = Buffer.alloc(0);
     socket.on('data', (chunk) => {
@@ -82,7 +82,7 @@ export async function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCod
     r.nodeId(); r.dateTime(); r.u32(); r.u32(); r.str(); r.u32(); r.extensionObject();
     const reply = (id, body, status = 0) => message(seq, Buffer.concat([typeId(id), responseHeader(status), body]), secure);
     const fault = (status) => reply(397, Buffer.alloc(0), status);
-    const endpoints = () => endpointList(socket, serverName, { username, securedOnly, certificate: own.certificate });
+    const endpoints = () => endpointList(socket, serverName, { username, securedOnly, certificate: own.certificate, protectPassword: !!swapCertificate });
     if (type === 'i=428') return reply(431, array(endpoints()));
     if (type === 'i=461') {
       stats.sessions += 1;
@@ -92,11 +92,12 @@ export async function startOpcuaSim({ port = 0, rejectEndpoint = false, errorCod
       const clientNonce = r.bytes();
       const proof = secure ? [uaString(secure.policy.signatureUri), bytes(sign(secure.policy, Buffer.concat([r.bytes(), clientNonce]), own.privateKey))] : [uaString(null), byteStringNull()];
       return reply(464, Buffer.concat([
-        encodeNodeId('ns=1;i=1'), encodeNodeId('ns=1;i=77'), f64(60000), bytes(NONCE), bytes(own.certificate),
+        encodeNodeId('ns=1;i=1'), encodeNodeId('ns=1;i=77'), f64(60000), bytes(NONCE), bytes(swapCertificate || own.certificate),
         array(endpoints()), i32le(-1), ...proof, u32(0),
       ]));
     }
     if (type === 'i=467') {
+      stats.signIns += 1;
       r.str();
       const signature = r.bytes();
       if (secure && !verify(secure.policy, Buffer.concat([own.certificate, NONCE]), publicKeyOf(secure.peerCertificate), signature)) return fault(0x80580000);
@@ -231,16 +232,16 @@ function buildOpn() {
   return Buffer.concat([Buffer.from('OPNF', 'latin1'), u32(8 + body.length), body]);
 }
 
-function endpointList(socket, serverName, { username, securedOnly, certificate }) {
+function endpointList(socket, serverName, { username, securedOnly, certificate, protectPassword }) {
   const url = `opc.tcp://127.0.0.1:${socket.localPort}`;
   const secured = [
     endpointDescription(url, serverName, 2 /* Sign */, SEC_POLICY_B256, 2, username, certificate),
     endpointDescription(url, serverName, 3 /* SignAndEncrypt */, SEC_POLICY_B256, 3, username, certificate),
   ];
-  return securedOnly ? secured : [endpointDescription(url, serverName, 1 /* None */, SEC_POLICY_NONE, 0, username), ...secured];
+  return securedOnly ? secured : [endpointDescription(url, serverName, 1 /* None */, SEC_POLICY_NONE, 0, username, certificate, protectPassword ? SEC_POLICY_B256 : null), ...secured];
 }
 
-function endpointDescription(url, serverName, mode, policyUri, level, username, certificate = null) {
+function endpointDescription(url, serverName, mode, policyUri, level, username, certificate = null, tokenPolicy = null) {
   return Buffer.concat([
     uaString(url), // EndpointUrl
     uaString(`urn:fieldscope:${serverName}`), // ApplicationUri
@@ -253,20 +254,20 @@ function endpointDescription(url, serverName, mode, policyUri, level, username, 
     bytes(certificate), // ServerCertificate
     u32(mode), // SecurityMode
     uaString(policyUri), // SecurityPolicyUri
-    i32le(1), userTokenPolicy(username), // UserIdentityTokens
+    i32le(1), userTokenPolicy(username, tokenPolicy), // UserIdentityTokens
     uaString(TRANSPORT_URI), // TransportProfileUri
     u8(level), // SecurityLevel
   ]);
 }
 
 // UserTokenPolicy: PolicyId, TokenType, IssuedTokenType, IssuerEndpointUrl, SecurityPolicyUri
-function userTokenPolicy(username) {
+function userTokenPolicy(username, policyUri) {
   return Buffer.concat([
     uaString(username ? 'user' : 'anonymous'),
     u32(username ? 1 : 0), // TokenType
     uaString(null),
     uaString(null),
-    uaString(null),
+    uaString(policyUri),
   ]);
 }
 

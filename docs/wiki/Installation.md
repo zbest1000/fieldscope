@@ -83,4 +83,4 @@ Set these as environment variables before starting.
 
 ## Back up or move your data
 
-Stop Fieldscope, then copy the whole evidence folder. It holds a SQLite database and a `blobs` folder of raw captures.
+Stop Fieldscope, then copy the whole evidence folder. It holds a SQLite database and a `blobs` folder of raw captures. If you use OPC UA, it also holds Fieldscope's certificate with its private key, and the list of known servers.

@@ -361,9 +361,11 @@ const DISTRUST = new Set([0x80120000, 0x80130000, 0x80140000, 0x80160000, 0x8017
 // ---- client -------------------------------------------------------------------
 export class UaClient {
   // `identity` returns Fieldscope's certificate; it is only called for an
-  // encrypted connection. A fixed URL is used exactly as given.
-  constructor({ host, port, endpointUrl, timeout = 5000, security = 'automatic', identity }) {
-    Object.assign(this, { host, port, timeout, security, identity });
+  // encrypted connection. `known` remembers server certificates. A fixed URL is
+  // used exactly as given.
+  constructor({ host, port, endpointUrl, timeout = 5000, security = 'automatic', identity, known }) {
+    Object.assign(this, { host, port, timeout, security, identity, known });
+    this.address = `${host}:${port}`.toLowerCase();
     this.fixedUrl = !!endpointUrl;
     this.endpointUrl = endpointUrl || `opc.tcp://${host}:${port}`;
     this.last = null; // the latest exchange, for the Raw tab
@@ -497,6 +499,7 @@ export class UaClient {
     // Keep the address the user reached, but use the path the server announced.
     const announced = /^opc\.tcp:\/\/[^/]+(\/.*)$/.exec(endpoint.endpoint_url || '')?.[1];
     if (!this.fixedUrl && announced) this.endpointUrl += announced;
+    if (endpoint.certificate) this.checkServer(endpoint.certificate);
     if (endpoint.security_mode !== 'None') {
       this.socket.destroy();
       await this.open(endpoint);
@@ -507,6 +510,14 @@ export class UaClient {
     } catch (err) {
       throw this.keys ? this.explainDistrust(err) : err;
     }
+    // Only now has the server shown that it holds the certificate's key.
+    if (this.keys || username) this.known?.remember(this.address, this.serverCertificate);
+  }
+
+  checkServer(certificate) {
+    const change = this.known?.changed(this.address, certificate);
+    if (!change) return;
+    throw Object.assign(new UaError(`the certificate of ${this.address} has changed since the last connection. Before: ${change.known}. Now: ${change.presented}. Nothing was sent to sign in`, { kind: 'changed' }), { change });
   }
 
   async createSession(endpoint, { username, password }) {
@@ -525,6 +536,9 @@ export class UaClient {
     r.f64();
     const nonce = r.bytes();
     const certificate = r.bytes() || endpoint.certificate;
+    // It may differ from the one announced, and it protects the password.
+    if (certificate) this.checkServer(certificate);
+    this.serverCertificate = certificate;
     r.array(readEndpoint);
     r.array((x) => { x.bytes(); x.bytes(); });
     r.str();
