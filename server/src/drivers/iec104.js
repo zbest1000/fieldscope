@@ -14,7 +14,7 @@
 //     activation-confirm / data / activation-termination sequence, and the
 //     unknown-common-address reject (COT 46), are the primary health signals.
 
-import { tcpConnect } from '../transport/transport.js';
+import { tcpConnect, failureFacts } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 
 export const manifest = {
@@ -240,12 +240,14 @@ function collect(socket, { until, timeout }) {
       if (until(apdus)) done(resolve, { apdus, rttMs: Number(process.hrtime.bigint() - started) / 1e6 });
     };
     const onError = (err) => done(reject, err);
+    const onClose = () => done(reject, tagged('CONNECTION_CLOSED', 'the device closed the connection before a complete reply'));
     const timer = setTimeout(() => {
       if (apdus.length) done(resolve, { apdus, rttMs: Number(process.hrtime.bigint() - started) / 1e6, partial: true });
       else done(reject, tagged('ETIMEDOUT', `no IEC-104 response after ${timeout}ms`));
     }, timeout);
     socket.on('data', onData);
     socket.once('error', onError);
+    socket.once('close', onClose);
   });
 }
 
@@ -362,12 +364,10 @@ function giFacts(res) {
 }
 
 function errorFacts(err) {
-  const timeout = err.code === 'ETIMEDOUT';
   return {
-    transport: { tcp_connect: timeout ? 'success' : 'fail', error: err.code || err.message },
+    ...failureFacts(err),
     startdt: { confirmed: false },
     interrogation: { activation_confirmed: false, points: 0 },
-    timeout,
   };
 }
 

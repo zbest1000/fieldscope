@@ -12,6 +12,7 @@
 
 import http from 'node:http';
 import https from 'node:https';
+import { failureFacts } from '../transport/transport.js';
 
 import { makeArtifact } from '../contract/contract.js';
 
@@ -65,15 +66,28 @@ function request(ctx, method = 'GET') {
       (res) => {
         const chunks = [];
         let size = 0;
-        res.on('data', (c) => { size += c.length; if (size <= MAX_BODY) chunks.push(c); });
-        res.on('end', () => {
+        // A camera or event stream never ends, so stop at the size cap or after
+        // twice the timeout and report what arrived.
+        const deadline = setTimeout(() => done(true), timeout * 2);
+        res.on('data', (c) => { size += c.length; if (size <= MAX_BODY) chunks.push(c); else done(true); });
+        res.on('end', () => done(false));
+        // Without this, a reply that stops halfway would never settle.
+        res.on('error', (err) => { clearTimeout(deadline); reject(err); });
+        const done = (truncated) => {
+          clearTimeout(deadline);
           const ttfbMs = Number(process.hrtime.bigint() - started) / 1e6;
-          resolve({ scheme, port, path, method, status: res.statusCode, statusMessage: res.statusMessage, headers: res.headers, body: Buffer.concat(chunks), truncated: size > MAX_BODY, rttMs: ttfbMs });
-        });
+          resolve({ scheme, port, path, method, status: res.statusCode, statusMessage: res.statusMessage, headers: res.headers, body: Buffer.concat(chunks), truncated, rttMs: ttfbMs });
+          if (truncated) req.destroy();
+        };
       },
     );
     req.on('timeout', () => { req.destroy(tagged('ETIMEDOUT', `no HTTP response after ${timeout}ms`)); });
-    req.on('error', reject);
+    let connected = false;
+    req.on('socket', (s) => {
+      if (s.connecting) s.once('connect', () => { connected = true; });
+      else connected = true;
+    });
+    req.on('error', (err) => { err.notConnected = !connected; reject(err); });
     req.end();
   });
 }
@@ -108,8 +122,10 @@ function facts(r) {
 }
 
 function errorFacts(err) {
-  const timeout = err.code === 'ETIMEDOUT';
-  return { transport: { tcp_connect: timeout ? 'success' : 'fail', error: err.code || err.message }, http: { ok: false }, timeout };
+  const f = failureFacts(err);
+  // Node's HTTP parser reports a malformed reply with an HPE_ code.
+  if (/^HPE_/.test(err.code || '')) f.reply = 'invalid';
+  return { ...f, http: { ok: false } };
 }
 
 function rawView(r) {

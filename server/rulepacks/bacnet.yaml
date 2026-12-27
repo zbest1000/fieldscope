@@ -30,6 +30,20 @@ rules:
         The Who-Is request produced no reply — see the raw transcript for the
         transport error (host unreachable, port closed, or network down).
 
+  - id: not-iam
+    when:
+      transport.udp_response: success
+      iam.received: false
+    verdict:
+      severity: warn
+      title: "Something answered, but it did not identify itself"
+      detail: >
+        A reply arrived, but it is not a BACnet I-Am. Another service may be
+        using this port, or a BACnet router or BBMD answered instead of a device.
+      next_steps:
+        - "Check the address and port (47808 is the default)"
+        - "Open the Raw tab to see the reply. BACnet/IP messages start with 81"
+
   - id: non-operational
     when:
       transport.udp_response: success

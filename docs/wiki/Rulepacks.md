@@ -1,6 +1,6 @@
 # Rulepacks
 
-Verdicts come from YAML files in `server/rulepacks`. You can edit them or add rules without changing code. Fieldscope includes 111 rules in 21 files.
+Verdicts come from YAML files in `server/rulepacks`. You can edit them or add rules without changing code. Fieldscope includes 121 rules in 22 files.
 
 ## Example
 
@@ -22,7 +22,7 @@ rules:
         - "Check RS-485 polarity and termination"
 ```
 
-`rulepack` must match the driver's ID. `monitor` is the exception: it applies to every protocol's monitor summary.
+`rulepack` must match the driver's ID, with two exceptions. `common` is checked before every other rulepack, and `monitor` applies to every protocol's monitor summary.
 
 ## How rules are matched
 

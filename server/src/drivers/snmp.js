@@ -9,6 +9,8 @@
 // verdict says exactly that.
 
 import snmp from 'net-snmp';
+import { checkResponse } from './snmp-packet.js';
+import { isInvalidReply, wrongProtocol } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 
 export const manifest = {
@@ -74,11 +76,45 @@ const IF_STATUS = { 1: 'up', 2: 'down', 3: 'testing' };
 
 function makeSession(ctx) {
   const version = ctx.params?.version === 'v1' ? snmp.Version1 : snmp.Version2c;
-  return snmp.createSession(ctx.host, ctx.params?.community || 'public', {
+  const session = snmp.createSession(ctx.host, ctx.params?.community || 'public', {
     port: ctx.port || 161,
     version,
     timeout: ctx.params?.timeout ?? 2000,
     retries: 0,
+  });
+  // The library can throw or loop forever on a malformed packet, inside a socket
+  // event where nothing can catch it. One bad reply would stop Fieldscope.
+  const seen = new Map(); // last OID of each response -> the request it answered
+  session.dgram.removeAllListeners('message');
+  session.dgram.on('message', (packet) => {
+    const response = checkResponse(packet);
+    if (!response) return session.emit('error', wrongProtocol('it is not an SNMP response'));
+    // Some agents return the same rows again and again, so a walk never ends.
+    const earlier = seen.get(response.lastOid);
+    if (earlier && earlier !== response.requestId) {
+      return session.emit('error', new Error('the agent keeps returning the same table rows'));
+    }
+    seen.set(response.lastOid, response.requestId);
+    try { return session.onMsg(packet); } catch { return session.emit('error', wrongProtocol('it cannot be decoded')); }
+  });
+  return session;
+}
+
+// Runs one request and always closes the session. A reply that is not SNMP
+// ends it at once instead of waiting for the timeout.
+function runRequest(ctx, start) {
+  const session = makeSession(ctx);
+  const started = process.hrtime.bigint();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      session.close();
+      resolve({ error, value, rttMs: Number(process.hrtime.bigint() - started) / 1e6 });
+    };
+    session.on('error', (err) => finish(err));
+    start(session, finish);
   });
 }
 
@@ -87,28 +123,14 @@ function vbString(vb) {
   return Buffer.isBuffer(vb.value) ? vb.value.toString('utf8') : String(vb.value);
 }
 
-function snmpGet(ctx, oids) {
-  const session = makeSession(ctx);
-  const started = process.hrtime.bigint();
-  return new Promise((resolve) => {
-    session.get(oids, (error, varbinds) => {
-      const rttMs = Number(process.hrtime.bigint() - started) / 1e6;
-      session.close();
-      resolve({ error, varbinds, rttMs });
-    });
-  });
+async function snmpGet(ctx, oids) {
+  const { value, ...rest } = await runRequest(ctx, (session, done) => session.get(oids, done));
+  return { ...rest, varbinds: value };
 }
 
-function snmpTable(ctx, oid) {
-  const session = makeSession(ctx);
-  const started = process.hrtime.bigint();
-  return new Promise((resolve) => {
-    session.table(oid, 20, (error, table) => {
-      const rttMs = Number(process.hrtime.bigint() - started) / 1e6;
-      session.close();
-      resolve({ error, table, rttMs });
-    });
-  });
+async function snmpTable(ctx, oid) {
+  const { value, ...rest } = await runRequest(ctx, (session, done) => session.table(oid, 20, done));
+  return { ...rest, table: value };
 }
 
 function isTimeout(error) {
@@ -186,7 +208,7 @@ export const verbs = {
           result: { reachable: false, timeout: r.timeout, error: String(r.error.message || r.error) },
           error: r.error,
         }),
-        facts: { transport: { snmp_response: 'none' }, timeout: r.timeout },
+        facts: { transport: { snmp_response: 'none' }, timeout: r.timeout, reply: isInvalidReply(r.error) ? 'invalid' : undefined },
       };
     }
     return {
@@ -210,7 +232,7 @@ export const verbs = {
           result: { reachable: false, timeout: r.timeout },
           error: r.error,
         }),
-        facts: { transport: { snmp_response: 'none' }, timeout: r.timeout },
+        facts: { transport: { snmp_response: 'none' }, timeout: r.timeout, reply: isInvalidReply(r.error) ? 'invalid' : undefined },
       };
     }
     const tree = [
@@ -255,7 +277,7 @@ export const verbs = {
     const sys = await readSystem(ctx);
     if (sys.error) {
       return {
-        facts: { transport: { snmp_response: 'none' }, timeout: sys.timeout },
+        facts: { transport: { snmp_response: 'none' }, timeout: sys.timeout, reply: isInvalidReply(sys.error) ? 'invalid' : undefined },
         rulepack: 'snmp',
         raw: `GET system group → ${sys.error.message || sys.error}`,
       };

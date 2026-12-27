@@ -22,6 +22,10 @@
 | Closed | The device is there, but the service is off or uses another port. |
 | Filtered | A firewall, a wrong address or a routing problem. |
 
+**"Something answered, but not in this protocol".** Another service is using that port, or a converter is in the wrong mode. Check the port, then look at the reply in the **Raw** tab.
+
+**"The device closed the connection without answering".** Its connections may all be in use, or it may only accept listed addresses. Close other programs that are connected to it.
+
 **"ping command is not installed".** Install your system's ping package, such as `iputils-ping` on Debian and Ubuntu.
 
 **"rate budget exceeded".** Wait a second and try again. See [request limits](User-Guide.md#request-limits).

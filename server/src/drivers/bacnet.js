@@ -315,6 +315,7 @@ export const verbs = {
                 rtt_ms: r.rttMs,
               }
             : { iam: null, note: 'response received but not a valid I-Am' },
+          error: r.iam ? null : 'the reply is not a BACnet I-Am',
         }),
         facts: iamFacts(r.iam, r.rttMs),
       };
@@ -339,7 +340,8 @@ export const verbs = {
       const who = await whoIs(ctx);
       if (!who.iam) {
         return {
-          artifact: makeArtifact({ verb: 'browse', raw: bytesRaw(who.request, who.response), result: { error: 'no I-Am — cannot address device object' } }),
+          artifact: makeArtifact({ verb: 'browse', raw: bytesRaw(who.request, who.response), result: { error: 'no I-Am — cannot address device object' },
+            error: 'the reply is not a BACnet I-Am' }),
           facts: iamFacts(null, who.rttMs),
         };
       }
@@ -389,6 +391,7 @@ export const verbs = {
             verb: 'read',
             raw: bytesRaw(who.request, who.response),
             result: { error: 'no I-Am — cannot address device object' },
+            error: 'the reply is not a BACnet I-Am',
           }),
           facts: iamFacts(null, who.rttMs),
         };

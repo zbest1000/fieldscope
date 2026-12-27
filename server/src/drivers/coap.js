@@ -9,7 +9,7 @@
 // /.well-known/core into a browsable tree with their resource types. Raw binary
 // CoAP codec, dependency-free.
 
-import { udpRequest } from '../transport/transport.js';
+import { udpRequest, isInvalidReply } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 
 export const manifest = {
@@ -66,6 +66,16 @@ function codeText(code) {
   return `${cls}.${String(detail).padStart(2, '0')}`;
 }
 
+// Our request carries the 1-byte token 0x42, which a response repeats. An empty
+// message (code 0) has no token.
+function notCoap(buf) {
+  if (buf.length < 4 || buf[0] >> 6 !== 1) return 'it is not a CoAP message';
+  if (buf[1] === 0) return null;
+  if (![2, 4, 5].includes(buf[1] >> 5)) return 'it is not a CoAP response';
+  if ((buf[0] & 0x0f) !== 1 || buf[4] !== 0x42) return 'it does not belong to this CoAP request';
+  return null;
+}
+
 function parse(buf) {
   if (buf.length < 4) return { error: 'short-frame' };
   const type = (buf[0] >> 4) & 0x03;
@@ -110,7 +120,7 @@ function parseLinkFormat(text) {
 async function get(ctx, path) {
   const timeout = ctx.params?.timeout ?? 3000;
   const req = buildGet(path, nextMid());
-  const { data, rttMs } = await udpRequest(ctx.host, ctx.port || 5683, req, { timeout });
+  const { data, rttMs } = await udpRequest(ctx.host, ctx.port || 5683, req, { timeout, invalid: notCoap });
   return { request: req, response: data, parsed: parse(data), rttMs };
 }
 
@@ -126,7 +136,8 @@ function facts(parsed, rttMs) {
 
 function errorFacts(err) {
   const timeout = err.code === 'ETIMEDOUT';
-  return { transport: { udp_response: 'fail', error: err.code || err.message }, coap: { ok: false }, timeout };
+  const reply = isInvalidReply(err) ? 'invalid' : undefined;
+  return { reply, transport: { udp_response: 'fail', error: err.code || err.message }, coap: { ok: false }, timeout };
 }
 
 function bytesRaw(req, res) {

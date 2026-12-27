@@ -47,11 +47,12 @@ export class RulesEngine {
   // Evaluate a fact object against a named rulepack. Returns matched verdicts,
   // most-severe-first. `all` false (default) stops at the first match per the
   // top-to-bottom semantics; a rule with `continue: true` keeps evaluating.
+  // The `common` pack is checked first.
   evaluate(rulepackId, facts) {
     const pack = this.packs.get(rulepackId);
     if (!pack) return [];
     const verdicts = [];
-    for (const rule of pack.rules || []) {
+    for (const rule of [...(this.packs.get('common')?.rules || []), ...(pack.rules || [])]) {
       if (matchWhen(rule.when || {}, facts)) {
         const v = rule.verdict || {};
         verdicts.push({

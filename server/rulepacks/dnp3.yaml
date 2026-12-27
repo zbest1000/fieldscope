@@ -20,7 +20,6 @@ rules:
     when:
       transport.tcp_connect: success
       application.received: false
-      timeout: true
     verdict:
       severity: warn
       title: "TCP open but no DNP3 response"

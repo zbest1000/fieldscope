@@ -10,7 +10,7 @@
 // source, and — by comparing the four timestamps — the local clock offset and
 // round-trip delay. Dependency-free; no system clock is changed (read-only).
 
-import { udpRequest } from '../transport/transport.js';
+import { udpRequest, isInvalidReply } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 
 export const manifest = {
@@ -104,12 +104,20 @@ function parse(buf, t1, t4) {
 
 const round = (n) => (n == null ? null : Math.round(n * 1000) / 1000);
 
+// A server reply has mode 4 and repeats the time we sent.
+function notNtp(reply, request) {
+  if (reply.length < 48 || (reply[0] & 0x07) !== 4) return 'it is not an NTP server message';
+  if (!reply.subarray(24, 32).equals(request.subarray(40, 48))) return 'it does not belong to this NTP request';
+  return null;
+}
+
 async function query(ctx) {
   const timeout = ctx.params?.timeout ?? 3000;
   const t1 = Date.now();
-  const { data, rttMs } = await udpRequest(ctx.host, ctx.port || 123, buildRequest(t1), { timeout });
+  const request = buildRequest(t1);
+  const { data, rttMs } = await udpRequest(ctx.host, ctx.port || 123, request, { timeout, invalid: (reply) => notNtp(reply, request) });
   const t4 = Date.now();
-  return { request: buildRequest(t1), response: data, parsed: parse(data, t1, t4), rttMs };
+  return { request, response: data, parsed: parse(data, t1, t4), rttMs };
 }
 
 function facts(p, rttMs) {
@@ -131,7 +139,8 @@ function facts(p, rttMs) {
 
 function errorFacts(err) {
   const timeout = err.code === 'ETIMEDOUT';
-  return { transport: { udp_response: 'fail', error: err.code || err.message }, ntp: { synchronized: false }, timeout };
+  const reply = isInvalidReply(err) ? 'invalid' : undefined;
+  return { reply, transport: { udp_response: 'fail', error: err.code || err.message }, ntp: { synchronized: false }, timeout };
 }
 
 function bytesRaw(req, res) {

@@ -8,7 +8,7 @@
 // encapsulation commands, which keeps the driver dependency-free while
 // producing real bytes for the Raw tab and real status-word verdicts.
 
-import { tcpConnect, tcpRequest } from '../transport/transport.js';
+import { tcpConnect, tcpRequest, failureFacts } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 
 export const manifest = {
@@ -324,11 +324,9 @@ function identityFacts(r) {
 }
 
 function errorFacts(err) {
-  const timeout = err.code === 'ETIMEDOUT';
   return {
-    transport: { tcp_connect: timeout ? 'success' : 'fail', error: err.code || err.message },
+    ...failureFacts(err),
     identity: { received: false },
-    timeout,
   };
 }
 

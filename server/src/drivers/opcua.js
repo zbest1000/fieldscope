@@ -5,7 +5,7 @@
 // lists the endpoints and their security. Read signs in and lists variables
 // with their values. The binary protocol itself is in opcua-client.js.
 
-import { tcpConnect, tcpRequest } from '../transport/transport.js';
+import { tcpConnect, tcpRequest, failureFacts } from '../transport/transport.js';
 import { makeArtifact } from '../contract/contract.js';
 import { UaClient, UaError, Reader, buildHello, encodeNodeId, messageComplete, statusText } from './opcua-client.js';
 import { clientIdentity, leafCertificate, thumbprint } from './opcua-security.js';
@@ -201,11 +201,10 @@ function facts(parsed, rttMs) {
 }
 
 function errorFacts(err) {
-  const timeout = err.code === 'ETIMEDOUT';
   return {
-    transport: { tcp_connect: timeout ? 'success' : 'fail', error: err.code || err.message },
+    ...failureFacts(err),
+    reply: undefined, // this rulepack has its own verdict for a non-OPC UA reply
     uacp: { ack: false, type: null },
-    timeout,
   };
 }
 
